@@ -1,0 +1,226 @@
+/* ════════ 出牌行 + 时钟 + 「提示」（四人/六人共用，请勿在两个页面里各改一份）════════ */
+function turnRowEl(){ return document.getElementById(GAME_MODE === '6p' ? 'action-bar-6p' : 'action-bar'); }
+
+/* 本人出牌行：轮到本人才出现；进贡/还贡、等候、结算期间不出现 */
+function syncTurnRow(){
+  var row = turnRowEl(); if (!row) return;
+  var show = !!isMyTurn && !IN_WAITING && !(typeof tbEx !== 'undefined' && tbEx.length) && myHand.length > 0;
+  if (!show && HINT) hintDrop(null);            // 出牌权已过：清掉没用上的提示选牌
+  row.classList.toggle('show', show);
+  if (show) positionTurnRow(row);
+}
+/* 竖直位置：紧贴手牌区上沿。用本地坐标，横屏/竖屏(整桌旋转)同一套算法 */
+function gdLocalRect(el){
+  var r = el.getBoundingClientRect();
+  if (!gdPortrait()) return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+  var W = window.innerWidth;
+  return { l: r.top, t: W - r.right, r: r.bottom, b: W - r.left, w: r.height, h: r.width };
+}
+function positionTurnRow(row){
+  var hand = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'my-hand-area');
+  if (!hand) return;
+  var h = gdLocalRect(hand); if (!h.h) return;
+  var top = Math.round(h.t - 6) + 'px';
+  if (row.style.top !== top) row.style.top = top;
+  /* 左右玩家刚出的牌若伸到按钮底下(小屏+5 张以上) → 整副往外让开，保证要压的牌看得全 */
+  var a = gdLocalRect(row), W = gdPortrait() ? window.innerHeight : window.innerWidth;
+  document.querySelectorAll('.seat-play').forEach(function(el){
+    if (el.style.display === 'none') return;
+    el.style.transform = '';
+    var c = gdLocalRect(el); if (!c.w || c.b <= a.t || c.t >= a.b || c.r <= a.l || c.l >= a.r) return;
+    var mid = (c.l + c.r) / 2;
+    if (Math.abs(mid - W / 2) < W * 0.1) { el.style.top = (parseFloat(el.style.top) - (c.b - a.t) - 4) + 'px'; return; }
+    var room = mid < W / 2 ? a.l - 8 : W - a.r - 8, k = Math.min(1, room / c.w);      // 空位不够就略微缩小
+    el.style.left = (mid < W / 2 ? a.l - 6 - c.w * k / 2 : a.r + 6 + c.w * k / 2) + 'px';
+    if (k < 1) el.style.transform = 'translate(-50%,-50%) scale(' + k.toFixed(3) + ')';
+  });
+}
+
+/* 系统提示条的离手牌距离：按钮行出现时放到按钮上方，不盖住按钮 */
+function toastGap(){
+  var row = turnRowEl();
+  return row && row.classList.contains('show') ? gdLocalRect(row).h + 16 : 10;
+}
+function ensureTimerEl(){
+  var el = document.getElementById('gd-turn-center');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'gd-turn-center'; el.className = 'turn-clock';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+/* 别人出牌时：时钟贴在该玩家框朝桌心的一侧。轮到谁，谁的上一手牌已被清掉，这个位置正好是空的 */
+function placeSeatClock(el, seat){
+  var panel = seatPanelEl(seat); if (!panel) return false;
+  var p = gdLocalRect(panel); if (!p.w || !p.h) return false;
+  var W = gdPortrait() ? window.innerHeight : window.innerWidth;
+  var H = gdPortrait() ? window.innerWidth  : window.innerHeight;
+  var px = (p.l + p.r) / 2, py = (p.t + p.b) / 2, R = 20, gap = 8, x, y;
+  if (Math.abs(px - W / 2) < W * 0.12) { x = px; y = py < H / 2 ? p.b + gap + R : p.t - gap - R; }   // 上/下方玩家
+  else                                 { y = py; x = px < W / 2 ? p.r + gap + R : p.l - gap - R; }   // 左/右侧玩家
+  el.style.left = Math.min(Math.max(x, R + 4), W - R - 4) + 'px';
+  el.style.top  = Math.min(Math.max(y, R + 4), H - R - 4) + 'px';
+  return true;
+}
+function rowClockEl(){ var row = turnRowEl(); return row ? row.querySelector('.turn-clock') : null; }
+function stopTurnCountdown(){
+  if (_turnInterval){ clearInterval(_turnInterval); _turnInterval = null; }
+  var el = document.getElementById('gd-turn-center'); if (el) el.style.display = 'none';
+  var rc = rowClockEl(); if (rc) rc.style.visibility = 'hidden';      // 只隐藏不收起，按钮不跳位
+}
+function tickTurn(){
+  try {
+    var remain = Math.max(0, Math.ceil((_turnDeadline - Date.now()) / 1000));
+    if (remain <= 0){ stopTurnCountdown(); return; }
+    var mine = (_turnSeatCur === mySeat), seatEl = ensureTimerEl(), rc = rowClockEl();
+    if (rc){
+      rc.style.visibility = mine ? 'visible' : 'hidden';
+      rc.textContent = remain; rc.classList.toggle('urgent', remain <= 5);
+    }
+    seatEl.textContent = remain; seatEl.classList.toggle('urgent', remain <= 5);
+    seatEl.style.display = (!mine && placeSeatClock(seatEl, _turnSeatCur)) ? 'flex' : 'none';
+  } catch(err) { console.error('[tickTurn]', err); }
+}
+/* 兜底：任何一条消息丢了，出牌行最迟 0.3 秒后也会与真实状态一致 */
+setInterval(function(){ try { syncTurnRow(); } catch(_){} }, 300);
+socket.on('round:result', function(){ isMyTurn = false; syncTurnRow(); });
+
+/* ── 「提示」：选好一副刚好能压过上家的牌，直接点「出牌」即可打出；
+      再点「提示」换下一副；点别的牌则放弃提示、按玩家自己的选择出。
+      只改变"选中哪些牌"，不锁牌、不动手牌顺序；能不能出仍由服务端裁判。── */
+var HINT = null;        // { list:[idxs...], pos, sig }
+var HINT_MAX = 12;
+function _hintSig(){ return selected.slice().sort().join(','); }
+/* 玩家要自己选牌了：当前选中的若仍是提示给的那副、且点的不是其中一张 → 先放下提示的牌。
+   只去掉样式不整手重绘，避免打断正在滑动的手指 */
+function hintDrop(key){
+  var h = HINT; HINT = null;
+  if (!h || h.sig !== _hintSig() || (key && selected.indexOf(key) >= 0)) return;
+  selected.forEach(function(k){
+    var i = k.lastIndexOf('_');
+    document.querySelectorAll('[data-code="' + k.slice(0, i) + '"][data-idx="' + k.slice(i + 1) + '"]')
+      .forEach(function(el){ el.classList.remove('selected'); });
+  });
+  selected = [];
+  if (GAME_MODE === '6p') updateSelInfo6p(); else updateSelInfo();
+  updatePlayButtonState();
+}
+
+/* 所有能压过上家的出法，按"最省"排序：小牌优先，尽量不拆炸弹/三张/对子、少用逢人配，炸弹排最后 */
+function computeHints(){
+  var lp = lastPlayType, lt = lp.type, used = {}, out = [], seen = {};
+  lockedCombos.forEach(function(c){ c.keys.forEach(function(k){ used[+k.slice(k.lastIndexOf('_') + 1)] = true; }); });
+  var wild = levelCard ? 'H' + _rankChar(levelCard) : null;
+  var W = [], R = {}, C = {}, BJ = [], LJ = [];
+  myHand.forEach(function(code, i){
+    if (used[i]) return;
+    if (code === 'BJ') { BJ.push(i); return; }
+    if (code === 'LJ') { LJ.push(i); return; }
+    if (code === wild) { W.push(i); return; }
+    var r = RANK_ORD[code.slice(1)]; if (!r) return;
+    (R[r] = R[r] || []).push(i); (C[code] = C[code] || []).push(i);
+  });
+  W = W.slice(0, 2);                                  // 逢人配最多用 2 张，保证旧手机也算得快
+  var ranks = Object.keys(R).map(Number);
+  function add(idxs, pt, extra){
+    if (!gdCanBeat(pt, lp)) return;
+    var sig = idxs.map(function(i){ return myHand[i]; }).sort().join(',');
+    if (seen[sig]) return; seen[sig] = true;
+    var cost = _isBomb(pt) ? 1e6 + _bombScore(pt) : pt.value, cnt = {};
+    idxs.forEach(function(i){
+      if (W.indexOf(i) >= 0) { cost += 500; return; }
+      var r = RANK_ORD[myHand[i].slice(1)]; if (r) cnt[r] = (cnt[r] || 0) + 1;
+    });
+    for (var r in cnt) if (R[r] && R[r].length > cnt[r]) cost += R[r].length >= 4 ? 1000 : 20;
+    out.push({ idxs: idxs, cost: cost + (extra || 0) });
+  }
+  /* 同点 n 张：自然牌 + 逢人配(至少 1 张自然牌) */
+  function same(r, n){
+    var nat = (R[r] || []).slice(0, n), lack = n - nat.length;
+    return nat.length && lack <= W.length ? nat.concat(W.slice(0, lack)) : null;
+  }
+  function windows(len, need, type, size){
+    for (var top = 14; top >= len; top--){            // top===len 即 A 当 1 的最小一副
+      var idxs = [], w = 0, ok = true;
+      for (var k = 0; k < len && ok; k++){
+        var r = top - k; if (r === 1) r = 14;
+        var nat = (R[r] || []).slice(0, need), lack = need - nat.length;
+        if (w + lack > W.length) ok = false;
+        else { idxs = idxs.concat(nat, W.slice(w, w + lack)); w += lack; }
+      }
+      if (ok) add(idxs, { type: type, size: size, value: top });
+    }
+  }
+  var N = { single: 1, pair: 2, triple: 3 }[lt];
+  if (N){
+    ranks.forEach(function(r){ var g = same(r, N); if (g) add(g, { type: lt, value: _lvVal(r, levelCard) }); });
+    if (N < 3){
+      if (LJ.length >= N) add(LJ.slice(0, N), { type: lt, value: 15 });
+      if (BJ.length >= N) add(BJ.slice(0, N), { type: lt, value: 16 });
+      if (W.length >= N)  add(W.slice(0, N),  { type: lt, value: 14.5 });
+    }
+  } else if (lt === 'fullhouse'){
+    ranks.forEach(function(a){ ranks.forEach(function(b){
+      if (a === b) return;
+      var t3 = (R[a] || []).slice(0, 3), t2 = (R[b] || []).slice(0, 2), l3 = 3 - t3.length, l2 = 2 - t2.length;
+      if (l3 + l2 > W.length || (t3.length + t2.length < 4 && l2)) return;
+      add(t3.concat(W.slice(0, l3), t2, W.slice(l3, l3 + l2)), { type: lt, value: _lvVal(a, levelCard) }, _lvVal(b, levelCard) / 100);
+    }); });
+  } else if (lt === 'straight')        windows(5, 1, lt, 5);
+  else if (lt === 'dbl_straight')      windows(3, 2, lt, 3);
+  else if (lt === 'triple_straight')   windows(2, 3, lt, 2);
+
+  /* 炸弹类：什么牌型都可以考虑，排在最后 */
+  ranks.forEach(function(r){
+    for (var n = 4; n <= R[r].length + W.length; n++){
+      var g = same(r, n); if (g) add(g, { type: 'bomb', size: n, value: _lvVal(r, levelCard) });
+    }
+  });
+  ['S','H','D','C'].forEach(function(s){
+    for (var top = 14; top >= 5; top--){
+      var idxs = [], w = 0, ok = true;
+      for (var k = 0; k < 5 && ok; k++){
+        var r = top - k; if (r === 1) r = 14;
+        var c = C[s + _rankChar(r)];
+        if (c) idxs.push(c[0]); else if (w < W.length) idxs.push(W[w++]); else ok = false;
+      }
+      if (ok) add(idxs, { type: 'flush_straight', size: 5, value: top });
+    }
+  });
+  if (BJ.length >= 3) add(BJ.slice(0, 3), { type: 'triple_bj', value: 160 });
+  if (LJ.length >= 3) add(LJ.slice(0, 3), { type: 'triple_lj', value: 150 });
+  var J = GAME_MODE === '6p' ? 3 : 2;
+  if (BJ.length >= J && LJ.length >= J) add(BJ.slice(0, J).concat(LJ.slice(0, J)), { type: 'joker_bomb', value: 99999 });
+
+  /* 玩家自己锁好的整副牌也能作为提示(整副出，不拆) */
+  lockedCombos.forEach(function(c){
+    var pt = { type: c.type, value: c.value, size: c.type === 'dbl_straight' ? 3 : c.type === 'triple_straight' ? 2 : c.cards.length };
+    if (c.type === 'fullhouse') delete pt.size;
+    add(c.keys.map(function(k){ return +k.slice(k.lastIndexOf('_') + 1); }), pt);
+  });
+  out.sort(function(a, b){ return a.cost - b.cost; });
+  /* 最后用与「出牌」按钮同一套判牌再核对一遍，保证提示的牌一定是亮的 */
+  var good = [];
+  for (var i = 0; i < out.length && good.length < HINT_MAX; i++){
+    var pt = gdDetect(out[i].idxs.map(function(x){ return myHand[x]; }), levelCard);
+    if (pt && gdCanBeat(pt, lp)) good.push(out[i].idxs);
+  }
+  return good;
+}
+function doHint(){
+  try {
+    if (!isMyTurn) return;
+    if (typeof tbEx !== 'undefined' && tbEx.length) return;
+    if (!hasLastPlay || !lastPlayType){ showToast('您先出牌，可出任意牌型'); return; }
+    if (HINT && HINT.sig === _hintSig()) HINT.pos = (HINT.pos + 1) % HINT.list.length;   // 再点一次：换下一副
+    else {
+      var list = computeHints();
+      if (!list.length){ HINT = null; showToast('没有能压过上家的牌，请点「不出」'); return; }
+      HINT = { list: list, pos: 0 };
+    }
+    selected = HINT.list[HINT.pos].map(function(i){ return myHand[i] + '_' + i; });
+    HINT.sig = _hintSig();
+    comboReRender();
+  } catch(err) { HINT = null; console.error('[doHint]', err); }
+}

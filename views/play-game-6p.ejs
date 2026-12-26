@@ -478,8 +478,6 @@
     #combo-bar .cb-reset { background: linear-gradient(#ffd657, #F2B705); color: #6a4e00; }  /* 黄=重置 */
     #combo-bar .cb-flush { background: linear-gradient(#c99bff, #7B3FE4); }  /* 紫=同花顺(智能凑牌) */
     #combo-bar .cb-straight { background: linear-gradient(#ffc061, #E67E22); }  /* 橙=顺子(智能凑牌·可换头尾) */
-    #combo-bar .cb-hint  { background: linear-gradient(#5FE0D8, #0FA79C); }  /* 青=提示(压牌建议) */
-    #combo-bar .cb-hint.active { box-shadow: 0 0 0 2px #fff, 0 2px 7px rgba(0,0,0,.4); }
 
     /* 发消息药丸（底栏最右）*/
     #chat-fab {                  /* 发消息键随六键一起再缩 25% */
@@ -621,14 +619,8 @@
     }
 
     /* ═══════════════ 操作区（不出=中心左侧，出牌=中心右侧，避开对家出牌）═══════════════ */
-    #action-bar {
-      position: fixed; top: 14%; left: 0; right: 0; z-index: 55;
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 calc(5vw + 92px);   /* 向中心各移约一个按钮长度，避免遮挡左上记分牌 */
-      background: transparent; pointer-events: none;
-    }
-    #action-bar .action-btn { pointer-events: auto; }
-    #action-hint { display: none; }   /* 提示已由中央倒计时/徽章体现，避免遮挡 */
+    <%- include('partials/turn-row-css') %>
+    #action-hint, #action-hint-6p { display: none; }
     #action-hint.my-lead  { color: #80D880; }
     #action-hint.my-beat  { color: #FFE066; }
     /* 不出/出牌：整体尺寸仍比最初缩小约30%，但文字进一步放大更醒目
@@ -790,8 +782,6 @@
     body.mode-6p #my-hand-area, body.mode-6p #action-bar { display: none !important; }
 
     body.mode-6p #game-6p-board { display: flex !important; }
-    body.mode-6p #action-bar-6p { display: flex !important; }   /* 默认隐藏，避免4人模式误显示；见下方 #action-bar-6p 基础样式 */
-
     #game-6p-board {
       display: none;
       flex-direction: column;
@@ -917,18 +907,6 @@
     }
     #my-hand-scroll-6p { overflow-x: auto; padding: 4px 8px 8px; }
 
-    /* 六人不出/出牌：脱离 flex 流，不再和 hex-board/手牌区抢竖屏旋转后有限的本地高度预算。
-       竖屏时整屏旋转90°，本地坐标的"左右"其实对应物理屏幕的"上下"——用静态 CSS 的 left/right
-       硬编容易把方向搞反(之前两个键因此被甩到物理屏幕正上方和正下方两端)。改成两个键各自
-       position:fixed，具体 left/top 由 positionActionBar6p()(用 gdToLocal 把"期望的物理屏幕位置"
-       换算成本地坐标)在 JS 里写入，横竖屏都不用再手算旋转方向。*/
-    #action-bar-6p { display: none; pointer-events: none; }   /* 仅 6 人模式显示，见 body.mode-6p #action-bar-6p */
-    #action-bar-6p .action-btn {
-      position: fixed; z-index: 55; transform: translate(-50%, -50%);
-      pointer-events: auto;
-      /* 在原 .action-btn 基础上整体再缩小20% */
-      padding: 7px 16px; font-size: .68rem; border-radius: 13px;
-    }
     /* 轮到本家出牌：不出/出牌两键一起亮起来，醒目提示及时操作 */
     #action-bar-6p .action-btn.my-turn {
       border-color: #FFE066; border-width: 2px;
@@ -939,8 +917,6 @@
       0%, 100% { box-shadow: 0 0 16px 4px rgba(255,224,102,.75), 0 0 0 2px rgba(255,224,102,.35); }
       50%      { box-shadow: 0 0 26px 8px rgba(255,224,102,.95), 0 0 0 3px rgba(255,224,102,.55); }
     }
-    #action-hint-6p { display: none; }   /* 提示已由中央倒计时/徽章体现，避免遮挡 */
-
     /* ═══════════════ 进贡层 ═══════════════ */
     #tribute-overlay {
       display: none; position: fixed; inset: 0; z-index: 280;
@@ -1290,9 +1266,11 @@
 </div>
 
 <!-- ── 操作区（屏幕上方）── -->
-<div id="action-bar">
+<div id="action-bar" class="turn-row">
   <div id="action-hint">等待连接...</div>
   <button class="action-btn pass" id="btn-pass" onclick="doPass()" disabled>不出</button>
+  <div class="turn-clock" style="visibility:hidden"></div>
+  <button class="action-btn hint" type="button" onclick="doHint()">提示</button>
   <button class="action-btn play" id="btn-play" onclick="doPlay()" disabled>出牌</button>
 </div>
 
@@ -1380,10 +1358,12 @@
   </div>
 </div>
 
-<!-- 六人操作栏：不出/出牌，fixed 悬浮左上/右上角（对齐四人大屏 #action-bar 的位置） -->
-<div id="action-bar-6p">
+<!-- 六人出牌行：不出 · 时钟 · 提示 · 出牌（只在轮到本人时出现）-->
+<div id="action-bar-6p" class="turn-row">
   <div id="action-hint-6p">等待连接...</div>
   <button class="action-btn pass" id="btn-pass-6p" onclick="doPass()" disabled>不出</button>
+  <div class="turn-clock" style="visibility:hidden"></div>
+  <button class="action-btn hint" type="button" onclick="doHint()">提示</button>
   <button class="action-btn play" id="btn-play-6p" onclick="doPlay()" disabled>出牌</button>
 </div>
 
@@ -1402,7 +1382,6 @@
     <button type="button" class="cb-pill cb-reset" onclick="comboTapBall(this, resetCombos)">重置</button>
     <button type="button" class="cb-pill cb-flush" onclick="comboTapBall(this, findFlushStraight)">同花顺</button>
     <button type="button" class="cb-pill cb-straight" onclick="comboTapBall(this, findStraight)">顺子</button>
-    <button type="button" class="cb-pill cb-hint" id="cb-hint-btn" onclick="comboTapBall(this, toggleHint)">提示</button>
     <button type="button" id="chat-fab" onclick="toggleChatPanel()">···</button>
   </div>
 </div>
@@ -1703,9 +1682,7 @@ function enterWaitingTable(d){
         el.style.transform = 'translate(-50%,-50%)';
       }
       el.dataset.displayIdx = i + 1;
-    }
-    positionActionBar6p();
-  } else {
+    }  } else {
     document.body.classList.remove('mode-6p');
     document.getElementById('hand-scroll').innerHTML = '';
   }
@@ -1861,8 +1838,7 @@ socket.on('game:hand', function(d){
   lockedCombos = [];   // 新一局：清空上一局的锁定牌型组
   selected     = [];   // 新一局：清空上一局残留的选中态(否则新手牌里同 code+idx 的牌会莫名带着红框，
                         // 还贡阶段最容易被误当成"强制高亮"——见供还牌红框反馈)
-  if (typeof HINT_ACTIVE !== 'undefined') HINT_ACTIVE = false;   // 新一局：清"提示"锁定态
-  var _hb = document.getElementById('cb-hint-btn'); if (_hb) _hb.classList.remove('active');
+  HINT = null;   // 新一局：清掉提示
 
   /* 切换布局 */
   if (GAME_MODE === '6p') {
@@ -1932,124 +1908,13 @@ socket.on('game:state', function(d){
     }
   }
   renderSeatPlays(d.seatPlays);   // 各家出的牌贴座位显示
+  syncTurnRow();                  // 出牌行就位，并让开各家的牌
 });
 
 /* ════════ 阶段九：回合倒计时 + 掉线重连 ════════ */
 var connMap = {};              // seat -> 是否在线
 var _turnDeadline = 0, _turnInterval = null, _turnSeatCur = 0;
 
-/* 中央倒计时圆盘 + 从桌心向出牌方向外伸出的指针针(长针，绕桌心精确旋转指向出牌玩家) */
-function ensureTimerEl(){
-  var el = document.getElementById('gd-turn-center');
-  if(!el){
-    el = document.createElement('div');
-    el.id = 'gd-turn-center';
-    el.style.cssText = 'position:fixed;z-index:70;display:none;pointer-events:none;';
-    el.innerHTML =
-      '<div id="gd-turn-num" style="position:absolute;left:0;top:0;transform:translate(-50%,-50%);' +
-        'width:36px;height:36px;border-radius:50%;display:flex;' +
-        'align-items:center;justify-content:center;font-size:16px;font-weight:900;color:#fff;' +
-        'text-shadow:0 1px 3px rgba(0,0,0,.9);background:rgba(0,0,0,.34);border:2px solid #35d24a;' +
-        'box-shadow:0 1px 5px rgba(0,0,0,.3);z-index:2;">20</div>';
-    document.body.appendChild(el);
-  }
-  return el;
-}
-/* 指针针：以桌心为锚点(transform-origin:0 0)，未旋转时朝正下方(=0°=我)伸出，
-   与 hexArrowDeg()/turnArrowDeg() 的角度约定完全一致，rotate(deg) 后即精确指向出牌方座位方向。
-   长度伸到座位框附近，比原来贴在倒计时数字旁的小图标醒目得多。*/
-function ensureNeedleEl(){
-  var el = document.getElementById('gd-turn-needle');
-  if(!el){
-    el = document.createElement('div');
-    el.id = 'gd-turn-needle';
-    el.style.cssText = 'position:fixed;z-index:69;width:0;height:0;pointer-events:none;' +
-      'transform-origin:0 0;transition:transform .22s ease-out;';
-    el.innerHTML =
-      '<div id="gd-turn-shaft" style="position:absolute;left:0;top:18px;width:4px;height:26px;' +
-        'transform:translateX(-50%);border-radius:3px;background:linear-gradient(to bottom, rgba(53,210,74,.15), #35d24a);"></div>' +
-      '<div id="gd-turn-head" style="position:absolute;left:0;top:42px;width:0;height:0;transform:translateX(-50%);' +
-        'border-left:8px solid transparent;border-right:8px solid transparent;border-top:14px solid #35d24a;' +
-        'filter:drop-shadow(0 2px 5px rgba(0,0,0,.65));"></div>';
-    document.body.appendChild(el);
-  }
-  return el;
-}
-/* 桌心锚点：实时取 #hex-center 的真实屏幕坐标(getBoundingClientRect)，而不是猜一个视口百分比——
-   #hex-center 在 flex 布局里的实际位置会随顶栏/手牌区高度、横竖屏变化，猜死的百分比容易偏移，
-   之前箭头看起来"没对准桌心"正是这个原因 */
-function turnCenterAnchor(){
-  /* ⚠️ 原则性修复：这里之前唯独漏了 gdToLocal() 转换——同一个文件里所有其它"量出真实屏幕
-     坐标、再赋给 position:fixed 元素"的地方(positionActionBar6p/renderSeatPlays/供还牌飞牌
-     等)全都会先过一遍 gdToLocal() 才赋值，因为 getBoundingClientRect() 返回的是"视觉/物理
-     屏幕坐标"，而竖屏旋转后 position:fixed 元素的 left/top 认的是"旋转前的本地坐标"——
-     两者不是同一套坐标系，直接把物理坐标塞给 left/top 在竖屏旋转下必然算错，且偏移方式
-     正好是"跑到本地坐标系里差着一次旋转的另一个方位"，与用户反馈的"圆盘/箭头跑到手牌
-     区旁边、不在桌心"完全吻合。补上这一步转换后，横屏(gdToLocal 直接原样返回)不受影响，
-     竖屏旋转下才会第一次真正指向 #hex-center 的物理位置。 */
-  var hc = document.getElementById('hex-center');
-  if (hc) {
-    var r = hc.getBoundingClientRect();
-    if (r.width) return gdToLocal(r.left + r.width/2, r.top + r.height/2);
-  }
-  return gdToLocal(window.innerWidth/2, window.innerHeight*0.37);   // 兜底(桌面区还未渲染时)
-}
-function stopTurnCountdown(){
-  if(_turnInterval){ clearInterval(_turnInterval); _turnInterval = null; }
-  var el = document.getElementById('gd-turn-center'); if(el) el.style.display = 'none';
-  var nd = document.getElementById('gd-turn-needle'); if(nd) nd.style.display = 'none';
-}
-/* ▼默认朝下(=我/下方)，按出牌方相对位置旋转(与 body 一起旋转，横竖屏都对)。
-   球固定在大屏中央偏上，不随座位移动。
-   六人是六边形排布(6个方向)，不是四人的上下左右4方向，直接按 HEX_POS 实际坐标算精确角度，
-   不能沿用四人版只有4个方向档位的旧逻辑(否则左上/左下、右上/右下会被错误地归并成同一个方向)。*/
-function turnArrowDeg(seat){
-  if (GAME_MODE === '6p') return hexArrowDeg(seat);
-  var total = 4;
-  var rel = buildRelMap(mySeat, total)[seat];
-  if (rel === 'bottom') return 0;
-  if (rel === 'left')   return 90;
-  if (rel === 'top')    return 180;
-  if (rel === 'right')  return 270;
-  return 0;
-}
-/* 六人箭头角度：严格按 360°/6=60° 均匀分档，不再从 HEX_POS 的可视百分比坐标反推角度——
-   座位框百分比坐标是为非正方形的 hex-board 视觉排布手调的，不构成严格正六边形，
-   反推出的角度会有 ±20° 左右的偏差，导致箭头没有精确指向对应玩家。
-   改为直接按座位在六边形上的序位给固定角度，0°=指向正下方(我)，顺时针每档 60°，
-   与原有"0=下/90=左/180=上/270=右"的旋转方向约定完全一致(displayIdx 越大→越靠左/上)。*/
-var HEX_ARROW_DEG = [null, 0, 300, 240, 180, 120, 60];   // index=displayIdx(1..6)
-function hexArrowDeg(seat){
-  var total = 6;
-  var displayIdx = ((seat - mySeat + total) % total) + 1;
-  return HEX_ARROW_DEG[displayIdx] || 0;
-}
-function tickTurn(){
-  /* 任何一步 DOM 读写意外出错都不该导致倒计时/指针从此永久消失——扣住这里，
-     不让异常往外抛，下面的 setInterval 无论如何都要建立起来 */
-  try {
-    var c  = ensureTimerEl();
-    var nd = ensureNeedleEl();
-    var anchor = turnCenterAnchor();
-    c.style.left = anchor.x + 'px'; c.style.top = anchor.y + 'px'; c.style.display = 'block';
-    nd.style.left = anchor.x + 'px'; nd.style.top = anchor.y + 'px'; nd.style.display = 'block';
-
-    var remain = Math.max(0, Math.ceil((_turnDeadline - Date.now())/1000));
-    var numEl = document.getElementById('gd-turn-num');
-    var mine  = (_turnSeatCur === mySeat);
-    var col   = remain <= 5 ? '#FF5050' : (mine ? '#FFE066' : '#35d24a');
-    numEl.textContent = remain;
-    numEl.style.borderColor = col;
-    numEl.style.color = (remain <= 5) ? '#FF8080' : '#fff';
-
-    var shaft = document.getElementById('gd-turn-shaft');
-    var head  = document.getElementById('gd-turn-head');
-    shaft.style.background = 'linear-gradient(to bottom, rgba(0,0,0,0), ' + col + ')';
-    head.style.borderTopColor = col;
-    nd.style.transform = 'rotate(' + turnArrowDeg(_turnSeatCur) + 'deg)';   // 指针从桌心精确指向出牌方座位方向
-    if(remain <= 0) stopTurnCountdown();
-  } catch(err) { console.error('[tickTurn]', err); }
-}
 socket.on('game:turn_timer', function(d){
   /* 用本地时钟从 seconds 倒数，避免各设备时钟偏差导致时间不一致 */
   _turnDeadline = Date.now() + (d.seconds || 40) * 1000;
@@ -2188,75 +2053,12 @@ function gdPositionAboveHand(el, gap){
   }
   var vx = window.innerWidth / 2;
   var vy = (hr && hr.height) ? hr.top - (gap || 10) : window.innerHeight - 150;
+  if (gdPortrait() && hr && hr.height) {
+    /* 竖握时整桌旋转 90°：先按本地坐标算"手牌上方居中"，再换回屏幕坐标交给 gdSafePlace */
+    vx = window.innerWidth - (gdLocalRect(hand).t - (gap || 10));
+    vy = window.innerHeight / 2;
+  }
   gdSafePlace(el, vx, vy, document.body, 'bottom');
-}
-/* 六人"不出/出牌"：不再用手牌区/顶栏的边界去猜左右位置——那套换算只在竖屏旋转90度时成立
-   (旋转后手牌区在物理左边、顶栏在物理右边)，一到真横屏(不旋转，手牌在物理最下、顶栏在物理最上，
-   左右方向根本用不上手牌/顶栏的边界)就会失效，两个键因此被挤在正中间。
-   改成直接找左侧座位对(displayIdx 5/6)和右侧座位对(displayIdx 2/3)的真实 getBoundingClientRect()：
-   不出贴左侧两个座位框正下方、出牌贴右侧两个座位框正下方，且都比座位框往中心线收一点，
-   横屏/竖屏(经 gdToLocal 换算)都保证不跟座位框上下重叠 */
-function positionActionBar6p(){
-  var passBtn = document.getElementById('btn-pass-6p');
-  var playBtn = document.getElementById('btn-play-6p');
-  if (!passBtn || !playBtn) return;
-  var btnW = passBtn.getBoundingClientRect().width  || 40;
-  var btnH = passBtn.getBoundingClientRect().height || 73;
-  function pairBox(idxList){
-    var rects = [];
-    idxList.forEach(function(idx){
-      var el = document.querySelector('[data-display-idx="' + idx + '"]');
-      if (!el) return;
-      var r = el.getBoundingClientRect();
-      if (r.width && r.height) rects.push(r);
-    });
-    if (!rects.length) return null;
-    return {
-      left:   Math.min.apply(null, rects.map(function(r){ return r.left;   })),
-      right:  Math.max.apply(null, rects.map(function(r){ return r.right;  })),
-      top:    Math.min.apply(null, rects.map(function(r){ return r.top;    })),
-      bottom: Math.max.apply(null, rects.map(function(r){ return r.bottom; }))
-    };
-  }
-  var vw = window.innerWidth, vh = window.innerHeight;
-  /* 竖屏旋转后，左侧座位对和右侧座位对并不是镜像对称地分居屏幕上/下——旋转会把其中一对
-     甩到物理屏幕顶边、另一对甩到物理屏幕底边(局部坐标系里对称，物理坐标系里不对称)。
-     所以"贴在座位对下方"不能死认下方：下方放不下(会出屏)就改放上方 */
-  /* 浏览器标签页直开时边距留大一点，降低被浏览器自己的地址栏/手势条遮住或误触的概率
-     （已装桌面的PWA是固定全屏，不需要这层额外余量）*/
-  var EDGE_MARGIN = IS_STANDALONE ? 8 : 20;
-  function safeY(box){
-    var below = box.bottom + 16 + btnH / 2;
-    if (below + btnH / 2 <= vh - EDGE_MARGIN) return below;
-    var above = box.top - 16 - btnH / 2;
-    if (above - btnH / 2 >= EDGE_MARGIN) return above;
-    return Math.min(Math.max(below, btnH / 2 + EDGE_MARGIN), vh - btnH / 2 - EDGE_MARGIN);
-  }
-  var leftBox  = pairBox([5, 6]);   // 左侧两个座位框(左上+左下)
-  var rightBox = pairBox([2, 3]);   // 右侧两个座位框(右下+右上)
-  var leftX, rightX, passY, playY;
-  if (leftBox && rightBox) {
-    /* 不再往中心线收拢——直接对齐左/右座位框自身中心，"贴在玩家框正下方" */
-    leftX  = (leftBox.left  + leftBox.right)  / 2;
-    rightX = (rightBox.left + rightBox.right) / 2;
-    passY  = safeY(leftBox);
-    playY  = safeY(rightBox);
-  } else {   // 座位格还没渲染时(极早期)的兜底
-    leftX = vw * 0.30; rightX = vw * 0.70; passY = playY = 40 + btnH / 2;
-  }
-  var passPt = gdToLocal(leftX, passY);
-  var playPt = gdToLocal(rightX, playY);
-  passBtn.style.left = passPt.x + 'px'; passBtn.style.top = passPt.y + 'px';
-  playBtn.style.left = playPt.x + 'px'; playBtn.style.top = playPt.y + 'px';
-}
-window.addEventListener('resize', positionActionBar6p);
-window.addEventListener('orientationchange', function(){ setTimeout(positionActionBar6p, 60); setTimeout(positionActionBar6p, 300); });
-/* 兜底：安卓浏览器地址栏收起/展开、软键盘弹出等场景经常不触发(或延迟很久才触发) resize，
-   导致按钮跟座位框的对应关系"看起来在动"。ResizeObserver 只要 #hex-board 的实际渲染尺寸
-   变化就会立刻回调，比等 resize 事件可靠得多；不支持的老环境仍有上面两个监听兜底，不会更差。 */
-if (typeof ResizeObserver === 'function') {
-  var _hexBoardEl = document.getElementById('hex-board');   // 脚本在 body 末尾，元素已存在于 DOM 中
-  if (_hexBoardEl) new ResizeObserver(function(){ positionActionBar6p(); }).observe(_hexBoardEl);
 }
 function renderSeatPlays(sp){
   sp = sp || {};
@@ -2956,6 +2758,7 @@ function updateSelInfo(){
 }
 
 function syncButtons(){
+  syncTurnRow();
   var pb = document.getElementById('btn-pass');
   pb.textContent = '不出';   // 防御性重申文字：个别安卓机型渲染层偶发串层，这里每次同步都强制纠正
   pb.disabled = !isMyTurn || !hasLastPlay;
@@ -3104,7 +2907,7 @@ function showToast(msg, color){
   el.textContent   = msg;
   el.style.background = color||'rgba(192,0,15,.82)';
   el.style.display    = 'block';
-  gdPositionAboveHand(el, 10);   // 动态贴在手牌区上方，绝不盖住牌型
+  gdPositionAboveHand(el, toastGap());   // 动态贴在手牌区(或出牌行)上方，绝不盖住牌型和按钮
   clearTimeout(el._t);
   el._t = setTimeout(function(){ el.style.display='none'; }, 2500);
 }
@@ -3660,9 +3463,7 @@ function init6pBoard(d) {
   render6pPlayers(d.players, [], null);
   render6pHand(myHand);
   document.getElementById('action-hint-6p').textContent = '已连接，等待游戏开始...';
-  syncButtons6p();
-  positionActionBar6p();
-}
+  syncButtons6p();}
 
 function render6pPlayers(pList, finOrder, turnSeat) {
   if (!pList || !pList.length) return;
@@ -3845,9 +3646,8 @@ function resetCombos(){
   lockedCombos   = [];
   selected       = [];                           // 清空一切选中
   _straightCycle = null;                         // 清顺子/同花顺凑牌循环状态
-  HINT_ACTIVE    = false;                         // 清"提示"锁定态
+  HINT           = null;                          // 清提示
   _playFailStreak = 0;                           // 已按提示点了重置，清空失败计数
-  var _hbReset = document.getElementById('cb-hint-btn'); if (_hbReset) _hbReset.classList.remove('active');
   if (typeof swipeEnd === 'function') swipeEnd();  // 万一滑选状态卡死(触摸序列被打断)，重置也要顺带救回来
   myHand = sortHandLevel(myHand, levelCard);     // 恢复原始级牌排序（不再有锁定组置左）
   /* 万能急救 #2：立即（不等服务端往返）清掉进贡态残留——弱网/丢包错过 tribute:done 时，
@@ -3985,189 +3785,7 @@ function findStraight(){
   showToast('✅ 已凑齐顺子' + (chosen.wilds ? '（用了' + chosen.wilds + '张逢人配）' : '') + (cands.length > 1 ? '　再点「顺子」换一副' : ''));
 }
 
-/* ══════════════════════════════════════════════════════════════
- * 「提示」：看一下上家出的牌型，把手里所有能压过的牌型分别用不同颜色锁定，
- * 点其中任意一副=选中整副（沿用现有「锁定组」点选逻辑），玩家再点绿色「出牌」即可。
- * 复用 lockedCombos 这套现成的"锁定组"基础设施——每条提示建议只是多打一个 isHint:true
- * 标记，这样第二次点「提示」只需按 isHint 过滤释放，绝不会动到玩家自己手动「锁牌」锁定
- * 的组合（哪怕两者同时存在）。任何一条候选在真正打出前都还要经过 gdDetect() 二次校验和
- * 服务端 applyPlay() 终审，这里算错/漏算最多是"少提示/不提示"，绝不会让玩家因此被锁死。
- * ══════════════════════════════════════════════════════════════ */
-var HINT_ACTIVE = false;   // 当前手牌区是否正展示着「提示」锁定的建议组合
-var HINT_MAX_PICKS = 3;    // 最多同时提示几种牌型：选项太多反而眼花缭乱，只挑"刚好压过"的最优几种
-
-/* 通用"点数窗口"扫描：need=该窗口每个点数需要几张(顺子1/三连对2/钢板3)；
-   缺张时优先拿散牌，不够再用逢人配顶——与 findStraight() 同一思路，抽成通用版供各牌型复用。 */
-function _hintScanRankWindows(windows, need, availByRank, wildIdx){
-  var out = [];
-  windows.forEach(function(win){
-    var usedLocal = {}, pick = [], wUsed = 0, ok = true;
-    win.forEach(function(r){
-      if (!ok) return;
-      var list = (availByRank[r] || []).filter(function(i){ return !usedLocal[i]; });
-      var got  = list.slice(0, need);
-      if (got.length < need){
-        var wl = wildIdx.filter(function(i){ return !usedLocal[i]; }).slice(0, need - got.length);
-        if (got.length + wl.length < need){ ok = false; return; }
-        got = got.concat(wl);
-      }
-      got.forEach(function(i){ usedLocal[i] = true; pick.push(i); });
-    });
-    if (ok) out.push(pick);
-  });
-  return out;
-}
-/* 同花顺窗口扫描：同花色 5 连，缺张用逢人配顶——与 findFlushStraight() 同一思路 */
-function _hintScanFlushWindows(availByCode, wildIdx){
-  var out = [], suits = ['S','H','D','C'];
-  var windows = []; for (var top = 14; top >= 6; top--) windows.push([top,top-1,top-2,top-3,top-4]);
-  windows.push([14,5,4,3,2]);
-  suits.forEach(function(S){
-    windows.forEach(function(win){
-      var usedLocal = {}, pick = [], ok = true;
-      win.forEach(function(r){
-        if (!ok) return;
-        var list = (availByCode[S + _rankChar(r)] || []).filter(function(i){ return !usedLocal[i]; });
-        if (list.length){ usedLocal[list[0]] = true; pick.push(list[0]); return; }
-        var wl = wildIdx.filter(function(i){ return !usedLocal[i]; });
-        if (wl.length){ usedLocal[wl[0]] = true; pick.push(wl[0]); return; }
-        ok = false;
-      });
-      if (ok) out.push(pick);
-    });
-  });
-  return out;
-}
-/* 炸弹类候选：同点数 4~8 张（含逢人配，逢人配已按其点数天然并入该组），及双王/三王特殊炸 */
-function _hintScanBombs(availIdxs){
-  var byKey = {}, out = [];
-  availIdxs.forEach(function(idx){
-    var code = myHand[idx];
-    var key  = (code === 'BJ' || code === 'LJ') ? code : ('r' + RANK_ORD[code.slice(1)]);
-    (byKey[key] = byKey[key] || []).push(idx);
-  });
-  Object.keys(byKey).forEach(function(key){
-    if (key === 'BJ' || key === 'LJ') return;
-    var idxs = byKey[key];
-    for (var n = idxs.length; n >= 4; n--) out.push(idxs.slice(0, n));
-  });
-  var bj = byKey.BJ || [], lj = byKey.LJ || [];
-  if (bj.length >= 2 && lj.length >= 2) out.push(bj.slice(0,2).concat(lj.slice(0,2)));
-  if (bj.length >= 3 && lj.length >= 3) out.push(bj.slice(0,3).concat(lj.slice(0,3)));
-  if (bj.length >= 3) out.push(bj.slice(0,3));
-  if (lj.length >= 3) out.push(lj.slice(0,3));
-  return out;
-}
-/* 算出所有"能压过上家"的候选组合（互不占用同一张牌），按刚好能压过、优先小牌的顺序挑 */
-function computeHints(){
-  var used = {};
-  lockedCombos.forEach(function(c){ c.keys.forEach(function(k){ used[parseInt(k.slice(k.lastIndexOf('_')+1),10)] = true; }); });
-  var avail = [];
-  myHand.forEach(function(code, idx){ if (!used[idx]) avail.push(idx); });
-
-  var wild = levelCard ? ('H' + _rankChar(levelCard)) : null;
-  var wildIdx = [], availByRank = {}, availByCode = {};
-  avail.forEach(function(idx){
-    var code = myHand[idx];
-    if (wild && code === wild){ wildIdx.push(idx); return; }
-    if (code === 'BJ' || code === 'LJ') return;
-    var rv = RANK_ORD[code.slice(1)]; if (!rv) return;
-    (availByRank[rv] = availByRank[rv] || []).push(idx);
-    (availByCode[code] = availByCode[code] || []).push(idx);
-  });
-
-  var raw = [];
-  function pushIfBeats(idxs){
-    if (!idxs || !idxs.length) return;
-    var cards = idxs.map(function(i){ return myHand[i]; });
-    var pt = gdDetect(cards, levelCard);
-    if (pt && gdCanBeat(pt, lastPlayType)) raw.push({ idxs: idxs, pt: pt });
-  }
-
-  var lt = lastPlayType.type;
-  if (lt === 'single' || lt === 'pair' || lt === 'triple'){
-    var need = lt === 'triple' ? 3 : (lt === 'pair' ? 2 : 1);
-    Object.keys(availByRank).forEach(function(rv){
-      var list = availByRank[rv], got = list.slice(0, need);
-      if (got.length < need) got = got.concat(wildIdx.slice(0, need - got.length));
-      if (got.length === need) pushIfBeats(got);
-    });
-  } else if (lt === 'fullhouse'){
-    var trips = Object.keys(availByRank).filter(function(rv){ return availByRank[rv].length >= 3; });
-    var pairs = Object.keys(availByRank).filter(function(rv){ return availByRank[rv].length >= 2; });
-    trips.forEach(function(r3){ pairs.forEach(function(r2){
-      if (r3 === r2) return;
-      pushIfBeats(availByRank[r3].slice(0,3).concat(availByRank[r2].slice(0,2)));
-    }); });
-  } else if (lt === 'straight'){
-    var sw = []; for (var t1=14;t1>=6;t1--) sw.push([t1,t1-1,t1-2,t1-3,t1-4]); sw.push([14,5,4,3,2]);
-    _hintScanRankWindows(sw, 1, availByRank, wildIdx).forEach(pushIfBeats);
-  } else if (lt === 'dbl_straight'){
-    var dw = []; for (var t2=2;t2<=12;t2++) dw.push([t2,t2+1,t2+2]); dw.push([14,2,3]);
-    _hintScanRankWindows(dw, 2, availByRank, wildIdx).forEach(pushIfBeats);
-  } else if (lt === 'triple_straight'){
-    var tw = []; for (var t3=2;t3<=13;t3++) tw.push([t3,t3+1]); tw.push([14,2]);
-    _hintScanRankWindows(tw, 3, availByRank, wildIdx).forEach(pushIfBeats);
-  } else if (lt === 'flush_straight'){
-    _hintScanFlushWindows(availByCode, wildIdx).forEach(pushIfBeats);
-  }
-  /* 炸弹类始终参与：非炸弹上家必被任意炸弹压过；炸弹上家则由 gdCanBeat 按分数比大小 */
-  _hintScanBombs(avail).forEach(pushIfBeats);
-  if (lt !== 'flush_straight') _hintScanFlushWindows(availByCode, wildIdx).forEach(pushIfBeats);
-
-  raw.sort(function(a,b){
-    var sa = _isBomb(a.pt) ? 1e6 + _bombScore(a.pt) : (a.pt.value || 0);
-    var sb = _isBomb(b.pt) ? 1e6 + _bombScore(b.pt) : (b.pt.value || 0);
-    return sa - sb;   // 刚好压过的小牌优先，把炸弹这类"重武器"留到后面
-  });
-  var pickedUsed = {}, picked = [];
-  raw.forEach(function(c){
-    if (picked.length >= HINT_MAX_PICKS) return;   // 最多展示3种最佳选择，避免选项太多眼花缭乱
-    if (c.idxs.some(function(i){ return pickedUsed[i]; })) return;
-    c.idxs.forEach(function(i){ pickedUsed[i] = true; });
-    picked.push(c);
-  });
-  return picked;
-}
-/* 「提示」按钮：第一次点=计算并锁定所有能压过上家的牌型（各配一色）；
-   第二次点=无条件立即释放这些提示锁定——绝不阻拦玩家出任意牌，也绝不影响其他手动锁定的组合。*/
-function toggleHint(){
-  if (HINT_ACTIVE){ releaseHints(); return; }
-  if (!isMyTurn){ showToast('还没轮到您出牌'); return; }
-  if (typeof tbEx !== 'undefined' && tbEx.length){ showToast('进贡/还贡阶段暂不支持提示'); return; }
-  if (!hasLastPlay || !lastPlayType){ showToast('当前可自由出牌，无需提示'); return; }
-  var picks = computeHints();
-  if (!picks.length){ showToast('😔 没有能压过的牌型'); return; }
-  picks.forEach(function(c){
-    lockedCombos.push({
-      cards: c.idxs.map(function(i){ return myHand[i]; }),
-      keys:  c.idxs.map(function(i){ return myHand[i] + '_' + i; }),
-      color: comboNextColor(),
-      label: c.pt.label || '提示',
-      type:  c.pt.type,
-      value: c.pt.value,
-      isHint: true
-    });
-  });
-  selected = [];
-  reorderHandLockedFirst();
-  comboReRender();
-  scrollLockedIntoView(true);
-  HINT_ACTIVE = true;
-  var hb = document.getElementById('cb-hint-btn'); if (hb) hb.classList.add('active');
-  showToast('💡 已提示 ' + picks.length + ' 副可出的牌型，点其中一副再按「出牌」；再点一次「提示」可取消');
-}
-/* 释放「提示」锁定：只按 isHint 过滤，任何时候点第二次都必须立即生效，不能被别的状态挡住 */
-function releaseHints(){
-  lockedCombos = lockedCombos.filter(function(c){ return !c.isHint; });
-  selected = [];
-  reorderHandLockedFirst();
-  comboReRender();
-  HINT_ACTIVE = false;
-  var hb = document.getElementById('cb-hint-btn'); if (hb) hb.classList.remove('active');
-  showToast('↩️ 已取消提示');
-}
-
+<%- include('partials/turn-row') %>
 /* 点圆球：执行动作，并短暂浮现该球的文字标签（触屏无悬停）*/
 function comboTapBall(el, fn){
   if (el) { el.classList.add('show-tip'); clearTimeout(el._tipT);
@@ -4190,6 +3808,7 @@ function swipeMove(e){
   if (!_swipe.armed) {
     if (Math.abs(pt.clientX - _swipe.sx) <= TAP_MOVE_PX && Math.abs(pt.clientY - _swipe.sy) <= TAP_MOVE_PX) return;
     _swipe.armed = true;   // 越过阈值，确认是真滑动而非单击抖动，才开始接管选牌
+    hintDrop(null);                 // 自己滑选 → 放下提示选中的牌
   }
   var el = document.elementFromPoint(pt.clientX, pt.clientY);
   var card = el && el.closest ? el.closest('.hand-card') : null;
@@ -4283,6 +3902,7 @@ function render6pHand(hand) {
 function toggleCard6p(code, idx) {
   if (typeof tbTapCard === 'function' && tbEx.length && tbTapCard(code)) return;  // 进贡态：点牌=供/还
   var key = code + '_' + idx;
+  hintDrop(key);                    // 改点别的牌 → 放下提示选中的牌
   var cmb = comboOfKey(key);
   var affectedKeys;
   if (cmb) {
@@ -4340,6 +3960,7 @@ function updateSelInfo6p() {
 }
 
 function syncButtons6p() {
+  syncTurnRow();
   var passBtn = document.getElementById('btn-pass-6p');
   var playBtn = document.getElementById('btn-play-6p');
   passBtn.textContent = '不出';   // 防御性重申文字：个别安卓机型渲染层偶发串层，这里每次同步都强制纠正
