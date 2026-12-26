@@ -2931,6 +2931,10 @@ function fitHand(){
     gap = Math.max(1, (avail - cols * w) / (cols - 1));
   }
   var h = w * 67 / 48;               // 维持 5:7 比例
+  /* 整排牌适度右移到"左中"：取右侧空位的六成，最多 56px(牌越打越少时不会一直往右跑)；
+     牌满一屏时空位为 0，不移也不缩牌 */
+  var spare = Math.max(0, avail - cols * w - (cols - 1) * gap);
+  scroll.style.paddingLeft = (padL + Math.min(56, spare * 0.6)).toFixed(2) + 'px';
   scroll.style.setProperty('--hcw', w.toFixed(2) + 'px');
   scroll.style.setProperty('--hch', h.toFixed(2) + 'px');
   scroll.style.setProperty('--hcgap', gap.toFixed(2) + 'px');
