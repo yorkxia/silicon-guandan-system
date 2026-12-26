@@ -524,21 +524,25 @@ function decide(v, opt) {
         const cand = ranked.filter(r => ranked[0].s - r.s < P.simMargin).slice(0, opt.simTop || 5).filter(r => !r.m || !r.m.wilds || agrees(r.m));
         if (cand.length > 1) {
           const rand = rng(pool.length * 7919 + v.hand.length * 104729 + v.log.length * 31 + v.me);
-          const sums = cand.map(() => 0), t0 = Date.now(), maxMs = opt.simMs || 45, rounds = opt.simRounds || 24;
+          const sums = cand.map(() => 0), sq = cand.map(() => 0), t0 = Date.now(), maxMs = opt.simMs || 45, rounds = opt.simRounds || 24;
           let done1 = 0;
           for (let g = 0; g < rounds; g++) {
             for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
             const deal = { [v.me]: v.hand }; let at = 0;
             for (const s of others) { deal[s] = pool.slice(at, at + v.n[s]); at += v.n[s]; }
             const row = cand.map(c => playout(v, T, Object.assign({}, deal), c.m, P));   // 同一假设下比较所有路线
-            row.forEach((x, i) => { sums[i] += x; }); done1++;
+            row.forEach((x, i) => { sums[i] += x; sq[i] += (x - row[0]) * (x - row[0]); }); done1++;
             if (Date.now() - t0 > maxMs) break;
           }
           if (opt.debug) opt.out = cand.map((c, i) => (c.m ? c.m.cards.join(' ') : 'pass') + ' ' + (sums[i] / done1).toFixed(2) + ' n=' + done1);
           if (done1 >= 3) {
             const mateHolds = v.cur && !done.has(v.cur.seat) && v.seats.some(x => x.seat === v.cur.seat && x.team === v.team);
+            /* 推演次数有限、结果带噪声：与原判断逐局配对比较，差距达到 simT 倍标准误才推翻原判断。
+               服务器越慢推演越少，门槛自动越高，不会因为机器慢而乱出牌。
+               只有 6p 设了 simT：4p 单座接管实测反而略弱(每局 -0.05±0.04)，故不启用。*/
+            const sure = (i) => { const d = (sums[i] - sums[0]) / done1, va = Math.max(0.05, sq[i] / done1 - d * d); return d > P.simT * Math.sqrt(va / done1); };
             let bi = 0, bs = -Infinity;
-            cand.forEach((c, i) => { const z = sums[i] / done1 + P.simPrior * (c.s - cand[0].s) - (c.m && mateHolds ? YIELD : 0); if (z > bs) { bs = z; bi = i; } });
+            cand.forEach((c, i) => { if (i && P.simT && !sure(i)) return; const z = sums[i] / done1 + P.simPrior * (c.s - cand[0].s) - (c.m && mateHolds ? YIELD : 0); if (z > bs) { bs = z; bi = i; } });
             best = cand[bi];
           }
         }

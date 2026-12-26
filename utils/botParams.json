@@ -49,6 +49,7 @@
   "simCards": 40,
   "simMargin": 1.5,
   "simPrior": 0.3,
-  "looseFirst": 0.1466
+  "looseFirst": 0.1466,
+  "simT": 1.8
  }
 }

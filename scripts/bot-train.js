@@ -8,7 +8,7 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 const fs = require('fs'), os = require('os'), path = require('path');
 const { duel, brainPlayer } = require('./bot-arena');
 const cur = require('../utils/botParams.json');
-const FIXED = new Set(['simCards', 'simMargin', 'simPrior']);
+const FIXED = new Set(['simCards', 'simMargin', 'simPrior', 'simT']);
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
 
 if (!isMainThread) {
@@ -16,7 +16,7 @@ if (!isMainThread) {
   parentPort.on('message', ({ theta, ms, vs }) => {
     const end = Date.now() + ms;
     if (vs) {
-      const nets = [], A = brainPlayer({ params: theta }), B = brainPlayer({ params: vs });
+      const nets = [], simMs = +(process.env.SIM_MS || 45), A = brainPlayer({ params: theta, simMs }), B = brainPlayer({ params: vs, simMs })   /* SIM_MS 调小可模拟较慢的服务器 */;
       while (Date.now() < end) nets.push(duel(mode, A, B).net / 2);
       return parentPort.postMessage({ nets });
     }
