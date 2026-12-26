@@ -1,0 +1,222 @@
+/* ════════ 一键理牌（四人/六人共用，请勿在两个页面里各改一份）════════
+   把手牌分成手数最少、炸弹/同花顺尽量多的一组组牌。只改变自己屏幕上的排列：
+   借用「锁牌」的分组显示与整组点选(标记 auto:true)，不发服务端、不影响规则；玩家手动锁的组保持不动。*/
+var TIDY_LABEL = { flush_straight:'同花顺', bomb:'炸弹', flush_bomb:'炸弹', joker_bomb:'天王炸', triple_bj:'炸弹', triple_lj:'炸弹',
+                   fullhouse:'三带二', triple_straight:'钢板', dbl_straight:'三连对', straight:'顺子' };
+var TIDY_COLOR = { fullhouse:'#1E6BE5', triple_straight:'#B35A00', dbl_straight:'#7A5C00', straight:'#0E8C80' };   // 炸弹类统一紫色
+var TIDY_BACK  = { fullhouse:4, triple_straight:3, dbl_straight:2, straight:1 };
+function tidyOn(){ return lockedCombos.some(function(c){ return c.auto; }); }
+function tidyScore(combo){ return (TIDY_BACK[combo.type] || 0) * 100 + (combo.value || 0); }
+function tidyMark(col, combo){
+  col.classList.add('auto');
+  col.dataset.lb = combo.label;
+  col.style.setProperty('--lb', TIDY_COLOR[combo.type] || '#8A2BC9');
+}
+/* 组内顺序：顺子类从大到小(A 当 1 时放最后，逢人配放在它顶替的位置)；三带二先三后二 */
+function tidyOrder(cards, combo){
+  var wild = levelCard ? 'H' + _rankChar(levelCard) : null, len = { straight:5, flush_straight:5, dbl_straight:3, triple_straight:2 }[combo.type];
+  var rk = function(c){ return RANK_ORD[c.slice(1)]; }, left = cards.slice(), out = [];
+  if (len){
+    var need = cards.length / len;
+    for (var k = 0; k < len; k++){
+      var r = combo.value - k; if (r === 1) r = 14;
+      for (var n = 0; n < need; n++){
+        var i = -1;
+        left.forEach(function(c, j){ if (i < 0 && c !== wild && rk(c) === r) i = j; });
+        if (i < 0) i = left.indexOf(wild);
+        if (i < 0) i = left.findIndex(function(c){ return rk(c) === r; });
+        if (i < 0) return sortHandLevel(cards, levelCard);
+        out.push(left.splice(i, 1)[0]);
+      }
+    }
+    return out;
+  }
+  if (combo.type === 'fullhouse'){
+    var cnt = {}; cards.forEach(function(c){ if (c !== wild) cnt[rk(c)] = (cnt[rk(c)] || 0) + 1; });
+    var nat = sortHandLevel(cards.filter(function(c){ return c !== wild; }), levelCard)
+      .sort(function(a, b){ return cnt[rk(b)] - cnt[rk(a)]; }), wn = cards.length - nat.length;
+    while (wn-- > 0){ if (cnt[rk(nat[0])] < 3) { nat.splice(cnt[rk(nat[0])], 0, wild); cnt[rk(nat[0])]++; } else nat.push(wild); }
+    return nat;
+  }
+  return sortHandLevel(cards, levelCard);
+}
+
+/* 算法：先枚举同花顺的取法，每种取法下对"各点数张数"做一遍动态规划(顺子/钢板/三连对/炸弹/三带二)，取总分最低者。
+   分数≈还要出几手；炸弹类为负分，级牌/A/王做单张对子更便宜(留作控制牌)。限时 150 毫秒，超时用目前最好的 */
+function tidyPlan(codes, level, maxMs){
+  var wild = level ? 'H' + _rankChar(level) : null, end = Date.now() + (maxMs || 150);
+  var by = {}, W = [], BJ = [], LJ = [], groups0 = [];
+  codes.forEach(function(c){
+    if (c === 'BJ') BJ.push(c); else if (c === 'LJ') LJ.push(c); else if (c === wild) W.push(c);
+    else by[c] = (by[c] || 0) + 1;
+  });
+  /* 逢人配(红桃级牌)的原则：只要能凑成炸弹或同花顺就一定用在那里。
+     所以闲置、或拿去凑普通牌型都记重分(LOOSE)，远大于少出一两手的好处；用在炸弹/同花顺不扣分 */
+  var LOOSE = 6;
+  if (GAME_MODE === '6p'){
+    if (BJ.length >= 3 && LJ.length >= 3) groups0.push(BJ.slice(0, 3).concat(LJ.slice(0, 3)));
+    else if (BJ.length >= 3) groups0.push(BJ.slice(0, 3));
+    else if (LJ.length >= 3) groups0.push(LJ.slice(0, 3));
+  } else if (BJ.length >= 2 && LJ.length >= 2) groups0.push(BJ.slice(0, 2).concat(LJ.slice(0, 2)));
+
+  function hi(r){ return r === level ? .35 : r === 14 ? .2 : r >= 12 ? .05 : 0; }
+  function bombCost(n){ return -.6 - (n - 4) * .25; }
+  /* 点数 r=2..14 从小到大扫；c=各点剩余张数，w=剩余逢人配，t/p=已攒的三张/对子数 */
+  function solve(cnt, w0){
+    var memo = {};
+    function step(r, c, w, t, p){
+      if (r > 14) return { v: -Math.min(t, p) + w * LOOSE };
+      var key = r + '|' + w + '|' + (t - p) + '|' + c.slice(r).join('');
+      /* 三带二只看"三张数与对子数之差"以后怎么变，已配成的部分先扣掉 */
+      var base = Math.min(t, p); t -= base; p -= base;
+      var hit = memo[key];
+      if (!hit){
+        hit = { v: Infinity };
+        var tryRun = function(len, need, type, cost){
+          if (r + len - 1 > 14) return;
+          var c2 = c.slice(), uw = 0, pen = 0;
+          for (var k = 0; k < len; k++){
+            var have = Math.min(need, c2[r + k]); uw += need - have; if (uw > w || (!k && !have)) return;
+            c2[r + k] -= have; if (r + k === level) pen += .15 * have;
+          }
+          var s = step(r, c2, w - uw, t, p), v = s.v + cost + pen + uw * (LOOSE + .4);
+          if (v < hit.v) hit = { v: v, g: { type: type, top: r + len - 1, len: len, need: need }, nx: s };
+        };
+        tryRun(5, 1, 'straight', 1); tryRun(2, 3, 'triple_straight', .95); tryRun(3, 2, 'dbl_straight', 1);
+        /* 该点剩下的牌作为同点一组：可加逢人配凑成炸弹 */
+        for (var x = 0; x <= (c[r] ? w : 0); x++){
+          var m = c[r] + x, v0, dt = 0, dp = 0;
+          if (x && m < 4 && !(m === 3 && x === 1)) continue;
+          if (m >= 4) v0 = bombCost(m) + (r === level ? .1 : 0);
+          else if (m === 3) { v0 = 1 - hi(r) * .5 + x * (LOOSE + .4); dt = 1; }
+          else if (m === 2) { v0 = 1 - hi(r); dp = 1; }
+          else v0 = m ? 1.1 - hi(r) * 1.4 : 0;
+          var s2 = step(r + 1, c, w - x, t + dt, p + dp);
+          if (v0 + s2.v < hit.v) hit = { v: v0 + s2.v, g: m ? { type: 'same', r: r, n: c[r], x: x } : null, nx: s2 };
+        }
+        memo[key] = hit;
+      }
+      return { v: hit.v - base, h: hit };
+    }
+    /* A 当 1 的三种小牌型(A2345 / AA2233 / AAA222)先决定要不要 */
+    var best = null;
+    [[], [[5, 1, 'straight', 1]], [[5, 1, 'straight', 1], [5, 1, 'straight', 1]], [[3, 2, 'dbl_straight', 1]], [[2, 3, 'triple_straight', .95]]].forEach(function(pre){
+      var c = cnt.slice(), w = w0, v = 0, gs = [];
+      for (var i = 0; i < pre.length; i++) for (var k = 1; k <= pre[i][0]; k++){
+        var r = k === 1 ? 14 : k, have = Math.min(pre[i][1], c[r]); c[r] -= have; w -= pre[i][1] - have;
+        if (w < 0 || (k === 1 && !have)) return;
+        v += (r === level ? .15 * have : 0) + (r === 14 ? .1 * have : 0) + (pre[i][1] - have) * (LOOSE + .4);
+      }
+      pre.forEach(function(q){ v += q[3]; gs.push({ type: q[2], top: q[0], len: q[0], need: q[1] }); });
+      var s = step(2, c, w, 0, 0);
+      if (!best || s.v + v < best.v) best = { v: s.v + v, gs: gs, s: s };
+    });
+    return best;
+  }
+
+  /* 同花顺候选 */
+  var fl = [];
+  ['S','H','D','C'].forEach(function(s){
+    for (var top = 14; top >= 5; top--){
+      var cs = [], miss = 0;
+      for (var k = 0; k < 5; k++){ var r = top - k; if (r === 1) r = 14; var c = s + _rankChar(r); if (by[c]) cs.push(c); else miss++; }
+      if (miss <= W.length) fl.push({ cs: cs, w: miss, top: top });
+    }
+  });
+  fl.sort(function(a, b){ return a.w - b.w; });
+  var best = null;
+  (function pick(i, left, w, chosen, v){
+    if (!best || Date.now() < end){
+      var cnt = []; for (var r = 0; r <= 14; r++) cnt[r] = 0;
+      for (var c in left) cnt[RANK_ORD[c.slice(1)]] += left[c];
+      var s = solve(cnt, w);
+      if (!best || s.v + v < best.v - 1e-9) best = { v: s.v + v, s: s, left: left, w: w, fl: chosen };
+    }
+    if (chosen.length >= 4) return;
+    for (var j = i; j < fl.length && Date.now() < end; j++){
+      var f = fl[j]; if (f.w > w || f.cs.some(function(c){ return !left[c]; })) continue;
+      var l2 = Object.assign({}, left); f.cs.forEach(function(c){ l2[c]--; });
+      pick(j, l2, w - f.w, chosen.concat(f), v - 1);
+    }
+  })(0, by, W.length, [], 0);
+
+  /* 还原成具体的牌 */
+  var pool = {}, ws = W.slice(), out = groups0.slice(), T = [], P = [];
+  Object.keys(best.left).sort().forEach(function(c){ for (var i = 0; i < best.left[c]; i++){ var r = RANK_ORD[c.slice(1)]; (pool[r] = pool[r] || []).push(c); } });
+  best.fl.forEach(function(f){ out.push(f.cs.concat(ws.splice(0, f.w))); });
+  function run(g){
+    var cs = [];
+    for (var k = 0; k < g.len; k++){
+      var r = g.top - k; if (r === 1) r = 14;
+      var got = (pool[r] || []).splice(0, g.need); cs = cs.concat(got, ws.splice(0, g.need - got.length));
+    }
+    out.push(cs);
+  }
+  best.s.gs.forEach(run);
+  for (var h = best.s.s.h; h; h = h.nx && h.nx.h){
+    var g = h.g; if (!g) continue;
+    if (g.type !== 'same') { run(g); continue; }
+    var cs = (pool[g.r] || []).splice(0, g.n).concat(ws.splice(0, g.x));
+    if (cs.length >= 4) out.push(cs); else if (cs.length === 3) T.push(cs); else if (cs.length === 2) P.push(cs);
+  }
+  /* 三带二：小三张配小对子；级牌最大，留到最后才用 */
+  var lv = function(cs){ var c = cs[0]; return _lvVal(RANK_ORD[c.slice(1)], level); };
+  T.sort(function(a, b){ return lv(a) - lv(b); }); P.sort(function(a, b){ return lv(a) - lv(b); });
+  for (var i = 0; i < Math.min(T.length, P.length); i++) out.push(T[i].concat(P[i]));
+  return out;
+}
+
+function tidyHand(){
+  try {
+    if (typeof tbEx !== 'undefined' && tbEx.length){ showToast('请先完成进贡/还贡'); return; }
+    if (!myHand.length) return;
+    if (tidyOn()){ untidyHand(); return; }
+    HINT = null; selected = []; _straightCycle = null;
+    var idxs = {};
+    myHand.forEach(function(c, i){ if (!comboOfKey(c + '_' + i)) (idxs[c] = idxs[c] || []).push(i); });
+    var loose = []; for (var c in idxs) idxs[c].forEach(function(){ loose.push(c); });
+    var add = [];
+    tidyPlan(loose, levelCard).forEach(function(cs){
+      var pt = gdDetect(cs, levelCard);                 // 与「出牌」按钮同一套判牌：分出来的每组都一定能整组打出
+      if (!pt || !TIDY_LABEL[pt.type]) return;
+      add.push({ auto: true, cards: cs, keys: cs.map(function(c){ return c + '_' + idxs[c].shift(); }),
+                 color: 'transparent', label: TIDY_LABEL[pt.type], type: pt.type, value: pt.value });
+    });
+    if (!add.length){ showToast('没有可以成组的牌型'); return; }
+    lockedCombos = lockedCombos.concat(add);
+    reorderHandLockedFirst();
+    comboReRender(); syncTidyBtn();
+    scrollLockedIntoView(true);
+  } catch(err) { console.error('[tidyHand]', err); untidyHand(); }
+}
+/* 恢复原来的排列。选中的牌保持选中(顺子/同花顺凑牌要用它当锚点) */
+function untidyHand(){
+  var sel = selected.map(function(k){ return k.slice(0, k.lastIndexOf('_')); });
+  HINT = null; _straightCycle = null; selected = [];
+  lockedCombos = lockedCombos.filter(function(c){ return !c.auto; });
+  reorderHandLockedFirst();
+  sel.forEach(function(c){
+    for (var i = 0; i < myHand.length; i++){
+      var k = c + '_' + i;
+      if (myHand[i] === c && selected.indexOf(k) < 0 && !comboOfKey(k)) { selected.push(k); break; }
+    }
+  });
+  comboReRender(); syncTidyBtn();
+}
+/* 手动凑顺子/同花顺前先放开理好的组，否则那些牌会被当成"已锁定"而凑不出来 */
+function withoutTidy(fn){ return function(){ if (tidyOn()) untidyHand(); fn(); }; }
+/* 六人页牌面是固定尺寸：某列叠得太高、屏幕又矮时，把露出的角标收紧一点，不让牌尾被底栏盖住 */
+function fitHand6p(){
+  var sc = document.getElementById('hand-scroll-6p'), bar = document.getElementById('combo-bar'); if (!sc || !bar) return;
+  sc.style.setProperty('--st6', '-39px');
+  var max = 0; sc.querySelectorAll('.hand-col').forEach(function(c){ max = Math.max(max, c.children.length); });
+  var last = sc.querySelector('.hand-col .hand-card:last-child'); if (!last || max < 2) return;
+  var b = gdLocalRect(bar); if (!b.h) return;
+  var over = gdLocalRect(last).b + 2 - b.t;
+  if (over > 0) sc.style.setProperty('--st6', (-39 - Math.min(7, over / (max - 1))).toFixed(1) + 'px');
+}
+function syncTidyBtn(){
+  var b = document.getElementById('cb-tidy-btn'); if (!b) return;
+  var t = tidyOn() ? '恢复排列' : '一键理牌';
+  if (b.textContent !== t) b.textContent = t;
+}

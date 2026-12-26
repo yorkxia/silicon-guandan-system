@@ -477,6 +477,7 @@
     #combo-bar .cb-lock  { background: linear-gradient(#ff7a7a, #D32029); }  /* 红=锁牌 */
     #combo-bar .cb-reset { background: linear-gradient(#ffd657, #F2B705); color: #6a4e00; }  /* 黄=重置 */
     #combo-bar .cb-flush { background: linear-gradient(#c99bff, #7B3FE4); }  /* 紫=同花顺(智能凑牌) */
+    <%- include('partials/tidy-hand-css') %>
     #combo-bar .cb-straight { background: linear-gradient(#ffc061, #E67E22); }  /* 橙=顺子(智能凑牌·可换头尾) */
 
     /* 发消息药丸（底栏最右）*/
@@ -591,7 +592,7 @@
       padding: 3px; margin-right: 9px; background: rgba(255,255,255,.07); align-self: flex-end;
     }
     .hand-col .hand-card.stacked { margin-top: -47px; }                /* 67-47=20px 露出角标 */
-    body.mode-6p .hand-col .hand-card.stacked { margin-top: -39px; }   /* 55-39=16px 露出角标 */
+    body.mode-6p .hand-col .hand-card.stacked { margin-top: var(--st6, -39px); }   /* 55-39=16px 露出角标；太高时由 fitHand6p 收紧 */
     body.mode-6p .hand-col { margin-left: 2.25px; }
     #hand-scroll { align-items: flex-end; justify-content: center; }
     #hand-scroll-6p { align-items: flex-end; justify-content: center; }
@@ -1380,8 +1381,9 @@
   <div class="cb-pills">
     <button type="button" class="cb-pill cb-lock"  onclick="comboTapBall(this, lockCombo)">锁牌</button>
     <button type="button" class="cb-pill cb-reset" onclick="comboTapBall(this, resetCombos)">重置</button>
-    <button type="button" class="cb-pill cb-flush" onclick="comboTapBall(this, findFlushStraight)">同花顺</button>
-    <button type="button" class="cb-pill cb-straight" onclick="comboTapBall(this, findStraight)">顺子</button>
+    <button type="button" class="cb-pill cb-flush" onclick="comboTapBall(this, withoutTidy(findFlushStraight))">同花顺</button>
+    <button type="button" class="cb-pill cb-straight" onclick="comboTapBall(this, withoutTidy(findStraight))">顺子</button>
+    <button type="button" class="cb-pill cb-tidy" id="cb-tidy-btn" onclick="comboTapBall(this, tidyHand)">一键理牌</button>
     <button type="button" id="chat-fab" onclick="toggleChatPanel()">···</button>
   </div>
 </div>
@@ -2515,6 +2517,7 @@ function sortHandLevel(hand, level){
 /* 顺子/同花顺锁定组含逢人配(红桃级牌)时，按牌型的连续点数序列摆位，让逢人配落在它代打的
    那个点数位——否则 sortHandLevel 会把逢人配当"近王牌"整组提到最前，看起来牌序错乱不像顺子。*/
 function sortComboCards(cards, combo, level){
+  if (combo.auto) return tidyOrder(cards, combo);
   var wild = level ? ('H' + _rankChar(level)) : null;
   if (!wild || cards.indexOf(wild) < 0 || (combo.type !== 'straight' && combo.type !== 'flush_straight') || !combo.value) {
     return sortHandLevel(cards, level);
@@ -3581,7 +3584,7 @@ function reorderHandLockedFirst(){
     var isBomb = _isBomb({ type: combo.type });
     /* 每组按牌型大小算一个可比分：炸弹类用 _bombScore（跟出牌比大小同一套标准），
        非炸弹类(顺子/三带二/钢板/姊妹对)直接用 value(点数序)——多组同侧锁定时按大小顺序竖排 */
-    var score = isBomb ? _bombScore({ type: combo.type, size: cards.length, value: combo.value }) : (combo.value || 0);
+    var score = isBomb ? _bombScore({ type: combo.type, size: cards.length, value: combo.value }) : combo.auto ? tidyScore(combo) : (combo.value || 0);
     (isBomb ? frontGroups : backGroups).push({ cards: sorted, score: score, combo: combo });
   });
   frontGroups.sort(function(a,b){ return b.score - a.score; });
@@ -3786,6 +3789,7 @@ function findStraight(){
 }
 
 <%- include('partials/turn-row') %>
+<%- include('partials/tidy-hand') %>
 /* 点圆球：执行动作，并短暂浮现该球的文字标签（触屏无悬停）*/
 function comboTapBall(el, fn){
   if (el) { el.classList.add('show-tip'); clearTimeout(el._tipT);
@@ -3890,6 +3894,7 @@ function render6pHand(hand) {
       colEl = document.createElement('div');
       colEl.className = 'hand-col' + (cmb ? ' combo-col' : '');
       if (cmb) colEl.style.setProperty('--combo', cmb.color);
+      if (cmb && cmb.auto) tidyMark(colEl, cmb);
       scroll.appendChild(colEl);
       curKey = k;
     }
@@ -3897,6 +3902,7 @@ function render6pHand(hand) {
     if (colEl.children.length > 0) card.classList.add('stacked');
     colEl.appendChild(card);
   });
+  fitHand6p();
 }
 
 function toggleCard6p(code, idx) {

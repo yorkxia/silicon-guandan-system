@@ -3,10 +3,12 @@ function turnRowEl(){ return document.getElementById(GAME_MODE === '6p' ? 'actio
 
 /* 本人出牌行：轮到本人才出现；进贡/还贡、等候、结算期间不出现 */
 function syncTurnRow(){
+  syncTidyBtn();
   var row = turnRowEl(); if (!row) return;
   var show = !!isMyTurn && !IN_WAITING && !(typeof tbEx !== 'undefined' && tbEx.length) && myHand.length > 0;
   if (!show && HINT) hintDrop(null);            // 出牌权已过：清掉没用上的提示选牌
   row.classList.toggle('show', show);
+  document.body.classList.toggle('my-row', show);
   if (show) positionTurnRow(row);
 }
 /* 竖直位置：紧贴手牌区上沿。用本地坐标，横屏/竖屏(整桌旋转)同一套算法 */
@@ -110,7 +112,10 @@ function hintDrop(key){
 /* 所有能压过上家的出法，按"最省"排序：小牌优先，尽量不拆炸弹/三张/对子、少用逢人配，炸弹排最后 */
 function computeHints(){
   var lp = lastPlayType, lt = lp.type, used = {}, out = [], seen = {};
-  lockedCombos.forEach(function(c){ c.keys.forEach(function(k){ used[+k.slice(k.lastIndexOf('_') + 1)] = true; }); });
+  var grp = {};                                       // 一键理牌分的组：可以拆，但尽量整组出
+  lockedCombos.forEach(function(c, n){ c.keys.forEach(function(k){
+    var i = +k.slice(k.lastIndexOf('_') + 1); if (c.auto) grp[i] = n; else used[i] = true;
+  }); });
   var wild = levelCard ? 'H' + _rankChar(levelCard) : null;
   var W = [], R = {}, C = {}, BJ = [], LJ = [];
   myHand.forEach(function(code, i){
@@ -133,6 +138,8 @@ function computeHints(){
       var r = RANK_ORD[myHand[i].slice(1)]; if (r) cnt[r] = (cnt[r] || 0) + 1;
     });
     for (var r in cnt) if (R[r] && R[r].length > cnt[r]) cost += R[r].length >= 4 ? 1000 : 20;
+    var g = {}; idxs.forEach(function(i){ if (grp[i] !== undefined) g[grp[i]] = (g[grp[i]] || 0) + 1; });
+    for (var n in g) if (g[n] < lockedCombos[n].keys.length) cost += _isBomb(lockedCombos[n]) ? 1000 : 40;
     out.push({ idxs: idxs, cost: cost + (extra || 0) });
   }
   /* 同点 n 张：自然牌 + 逢人配(至少 1 张自然牌) */
