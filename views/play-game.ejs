@@ -1429,6 +1429,7 @@ socket.on('connect', function(){
 });
 socket.on('disconnect', function(){ setHint('连接断开，重连中...',''); });
 
+<%- include('partials/bot-fill-tip') %>
 /* ── 游戏尚未开始：显示等候层 ── */
 socket.on('game:waiting', function(d){
   document.getElementById('loading-overlay').style.display = 'none';
@@ -3295,7 +3296,8 @@ function doPass(){
 /* ── 退出比赛：确认后离开大屏回大厅（断开连接，座位 40 秒宽限后转托管）── */
 function exitGame(){
   if (confirm('确定要退出本局比赛吗？\n退出后本局将由系统托管代打。')) {
-    try { if (typeof socket !== 'undefined' && socket) socket.disconnect(); } catch(_){}
+    /* 主动退出：服务端立即转机器人代打并断开；真人都退出时立即关桌 */
+    try { if (typeof socket !== 'undefined' && socket) socket.emit('game:leave_now', { token: MY_TOKEN, roomCode: ROOM_CODE }); } catch(_){}
     location.href = '/play';
   }
 }

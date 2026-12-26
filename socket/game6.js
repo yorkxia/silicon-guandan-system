@@ -7,6 +7,8 @@ const {
 } = require('../utils/cardTypes');
 const { pickBotPlay, pickReturnCard } = require('../utils/bot');
 const { saveRound } = require('../utils/botRecord');
+const botFill = require('./botFill');
+const { startWatchdog, soft } = require('./watchdog');
 const { buildTributeJson } = require('../utils/tribute');
 const gameStates = require('./gameState6');
 
@@ -42,6 +44,8 @@ function initGameState(roomCode, roundId, roomId, seats, hands, levelTeam1, leve
     graceTimers:  {},     // seat -> 40 秒宽限计时器句柄（到点转机器人托管）
     turnTimer:    null,   // setTimeout 句柄
     turnDeadline: 0,      // 当前回合截止时间戳（毫秒）
+    createdAt:    Date.now(),   // 看门狗用：发牌时刻
+    turnDue:      0,            // 看门狗用：本手最迟应推进的时刻
     firstMove:    true,   // 开局第一手（用于40秒看牌时间）
     seatPlays:    {},     // 各座位最近一手 { seat: {cards,label} | {pass:true} }
     seatLastType: {},     // 座位→最近一次实际出牌的 playType.type，不清空(供辅助手参考队友出牌习惯)
@@ -141,16 +145,23 @@ async function onTributeTimeout(io, state) {
       } catch (e) { console.error('[tribute_timeout:give]', e.message); }
     }
   } finally {
-    if (gameStates.get(state.roomCode) === state && state.tributePhase) armTributeTimer(io, state);
+    if (gameStates.get(state.roomCode) === state && state.tributePhase) {
+      await driveTributeBots(io, state).catch(e => console.error('[tribute_timeout:bots]', e.message));   // 代供之后轮到机器人还 → 立即接上
+      armTributeTimer(io, state);
+    }
   }
 }
 
 function isSeatDisconnected(state, seat) {
   return state.disconnected && state.disconnected.has(seat);
 }
+/* 由机器人出牌的座位：掉线托管 或 补位机器人 */
+function isBotDriven(state, seat) {
+  return isSeatDisconnected(state, seat) || state.seats.some(s => s.seat === seat && s.bot);
+}
 function isPlayerSeatDisconnected(state, playerId) {
   const s = state.seats.find(x => x.playerId === playerId);
-  return s ? isSeatDisconnected(state, s.seat) : false;
+  return s ? isBotDriven(state, s.seat) : false;
 }
 
 /* ── 40 秒宽限托管：玩家退出/掉线后先给 40 秒回来，到点才转机器人托管 ──
@@ -184,7 +195,7 @@ async function applyTakeover(io, state, seat) {
   io.to(state.roomCode).emit('game:player_connection', {
     seat, name: seatObj ? seatObj.name : '', connected: false
   });
-  if (state.seats.every(s => state.disconnected.has(s.seat))) {
+  if (state.seats.every(s => isBotDriven(state, s.seat))) {      // 含补位机器人：真人都走了就收桌
     await closeAbandonedRoom(io, state);
     return;
   }
@@ -218,9 +229,14 @@ function startTurnTimer(io, state) {
     seconds:  secs
   });
 
+  const waitMs = state.seats.some(s => s.seat === state.turnSeat && s.bot) ? Math.min(botFill.thinkMs(state), secs * 1000) : secs * 1000;
+  state.turnDue   = Date.now() + waitMs;
   state.turnTimer = setTimeout(() => {
-    onTurnTimeout(io, state).catch(e => console.error('[turn_timeout]', e.message));
-  }, secs * 1000);
+    onTurnTimeout(io, state).catch(e => {
+      console.error('[turn_timeout]', e && e.message);
+      return forceTurn(io, state);                 // 出牌判断意外报错 → 立刻用最保守的出法推进，绝不停在这一手
+    }).catch(e => console.error('[turn_timeout:force]', e && e.message));   // 仍失败 → 看门狗继续接手
+  }, waitMs);
 }
 
 /* 超时处理：托管座位→AI 接替出牌选择；在线玩家挂机→有上家牌自动不出、先出自动最小单张 */
@@ -231,15 +247,13 @@ async function onTurnTimeout(io, state) {
   if (!seatObj) return;
 
   /* 托管（掉线）座位：规则机器人接替 */
-  if (isSeatDisconnected(state, state.turnSeat)) {
+  if (isBotDriven(state, state.turnSeat)) {
     const botCards = pickBotPlay(state, seatObj);
     if (botCards && botCards.length) {
       const r = await applyPlay(io, state, seatObj.playerId, botCards, true);
-      if (r && r.error) {                       // 兜底：AI 出牌意外失败
-        if (state.lastPlay) await applyPass(io, state, seatObj.playerId, true);
-      }
-    } else if (state.lastPlay) {
-      await applyPass(io, state, seatObj.playerId, true);  // 压不过 → 不出
+      if (r && r.error) await forceTurn(io, state);     // 兜底：AI 出牌意外失败
+    } else {
+      await forceTurn(io, state);                       // 压不过 → 不出；领出却没给牌 → 出最小单张
     }
     return;
   }
@@ -272,6 +286,38 @@ function ensureTurnTimerAlive(io, state) {
       state.finishOrder.length < state.totalPlayers - 1) {
     startTurnTimer(io, state);
   }
+}
+
+/* 最后兜底：不依赖机器人策略，直接推进当前这一手 —— 能不出就不出；领出则出最小单张；再不行就跳过这家 */
+async function forceTurn(io, state) {
+  if (gameStates.get(state.roomCode) !== state || state.tributePhase || state.settling) return;
+  if (state.finishOrder.length >= state.totalPlayers - 1) return;
+  const s = state.seats.find(x => x.seat === state.turnSeat);
+  if (s && state.lastPlay) { const r = await applyPass(io, state, s.playerId, true); if (r.ok) return; }
+  const hand = s ? sortHand(state.hands[String(s.playerId)] || []) : [];
+  if (hand.length && !state.lastPlay) { const r = await applyPlay(io, state, s.playerId, [hand[hand.length - 1]], true); if (r.ok) return; }
+  state.turnSeat = nextSeat(state.turnSeat, state.seats, state.finishOrder);
+  delete state.seatPlays[state.turnSeat];
+  await persistState(state);
+  broadcastState(io, state);
+  startTurnTimer(io, state);
+}
+
+/* 进贡卡住的兜底：没供的不供了；供了没还的，还一张最小的牌 */
+async function forceTribute(io, state) {
+  const tp = state.tributePhase;
+  if (gameStates.get(state.roomCode) !== state || !tp) return;
+  clearTieTimers(state);
+  for (const ex of tp.exchanges) {
+    if (ex.stage !== 'return') continue;
+    const recv = state.hands[String(ex.receiverId)] || [], giver = state.hands[String(ex.giverId)] || [];
+    const back = _botReturnCard(recv, state) || sortHand(recv).pop();
+    recv.splice(recv.indexOf(back), 1, ex.tributeCard); giver.push(back);
+    ex.returnCard = back;
+    emitHand(io, state, ex.receiverId, recv); emitHand(io, state, ex.giverId, giver);
+  }
+  tp.exchanges.forEach(ex => { ex.stage = 'done'; });
+  await finalizeTribute(io, state);
 }
 
 /* ─── 广播游戏状态 ────────────────────────────────── */
@@ -310,7 +356,7 @@ function broadcastState(io, state) {
 
 /* ─── 持久化到 DB ─────────────────────────────────── */
 async function persistState(state) {
-  await query(
+  await soft(query(
     `UPDATE gdo6_rounds SET current_hands_json=$1, turn_state_json=$2 WHERE id=$3`,
     [
       JSON.stringify(state.hands),
@@ -324,13 +370,27 @@ async function persistState(state) {
       }),
       state.roundId
     ]
-  );
+  ), 'persistState');
 }
 
 /* ─── 从 DB 重建状态 ─────────────────────────────── */
+const rebuilding = new Map();   // roomCode -> Promise：重启后多人同时重连，只重建一次，避免各拿各的牌局
+function rebuildOnce(io, roomCode, seat, round) {
+  let p = rebuilding.get(roomCode);
+  if (!p) {
+    p = rebuildState(roomCode, seat, round).then(st => {
+      st.firstMove = !st.playLog.length;
+      st.seats.forEach(s => { if (!s.bot) scheduleTakeover(io, st, s.seat); });   // 重启后没回来的人：40 秒后转托管(回来时自动取消)
+      return st;
+    }).finally(() => rebuilding.delete(roomCode));
+    rebuilding.set(roomCode, p);
+  }
+  return p;
+}
 async function rebuildState(roomCode, seat, round) {
   const allSeats = await query(`
-    SELECT s.seat, s.team, s.player_id AS "playerId", p.display_name AS name
+    SELECT s.seat, s.team, s.player_id AS "playerId", p.display_name AS name,
+           (p.is_bot IS TRUE AND p.player_token LIKE 'botfill:%') AS bot
     FROM gdo6_seats s JOIN gdo_players p ON p.id = s.player_id
     WHERE s.room_id=$1 ORDER BY s.seat
   `, [seat.room_id]);
@@ -414,10 +474,23 @@ async function finishRound6p(io, state) {
   await _writeRoundResult(io, state, result, true, adj.aFail1, adj.aFail2, tributeJson);
 }
 
+/* 结算写库失败 → 隔 3 秒重试，最多 6 次；始终不行就关房让大家离开，绝不停在摊牌画面 */
+async function finishSafely(io, state) {
+  if (state.settling) return;
+  state.settling = true;
+  for (let i = 1; i <= 90; i++) {      // 约 3 分钟：数据库短暂中断不能误关正常牌桌；房间已关则下一行立即退出
+    if (gameStates.get(state.roomCode) !== state) return;
+    try { return await (state.gameMode === '6p' ? finishRound6p(io, state) : finishRound(io, state)); }
+    catch (e) { console.error(`[结算] ${state.roomCode} 第 ${i} 次失败：`, e && e.message); }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  await closeAbandonedRoom(io, state);
+}
+
 /* ─── 公共写库逻辑 ──────────────────────────────── */
 async function _writeRoundResult(io, state, result, is6p, new1 = 0, new2 = 0, tributeJson = null) {
   clearTurnTimer(state);
-  saveRound(state, result);   // 匿名牌谱(供机器人复盘训练)；内部吞掉一切异常，不影响结算
+  if (!state.recorded) { state.recorded = true; saveRound(state, result); }   // 匿名牌谱(供机器人复盘训练)；内部吞掉一切异常，不影响结算
   await query(`
     UPDATE gdo6_rounds
     SET finish_order=$1, winner_team=$2, result_type=$3,
@@ -437,23 +510,25 @@ async function _writeRoundResult(io, state, result, is6p, new1 = 0, new2 = 0, tr
     SET level_team1=$1, level_team2=$2, status='waiting',
         a_fails_team1=$3, a_fails_team2=$4, tribute_json=$5, banker_team=$6,
         wins_team1=wins_team1+$7, wins_team2=wins_team2+$8
-    WHERE room_code=$9
+    WHERE room_code=$9 AND status='playing'      /* 上次其实已写入、只是回执丢了：重试不得重复累计 */
   `, [result.newLv1, result.newLv2, new1, new2, tributeJson, result.winnerTeam, guoAWin1, guoAWin2, state.roomCode]);
 
-  await query(`UPDATE gdo6_seats SET is_ready=FALSE WHERE room_id=$1`, [state.roomId]);
+  /* 到这里比分已落库；以下都是附带统计，失败只记日志，不影响续局 */
+  await soft(query(`UPDATE gdo6_seats SET is_ready=FALSE WHERE room_id=$1`, [state.roomId]), 'reset ready');
 
   /* 原来是每个玩家一条顺序 UPDATE（六人房最多6次往返），改成两条批量 UPDATE——
      每局结算都会跑一次，房间越多同时结算越容易把 DB 连接池(默认max10)占满排队，
      压测(2026-09-26)已实测到并发房间数上升后单局耗时明显变长，这里先把最容易省的
      往返次数省掉。 */
   const allIds = state.finishOrder.map(f => f.playerId);
-  await query(`UPDATE gdo_players SET games_played=games_played+1 WHERE id = ANY($1::int[])`, [allIds]);
+  /* 不更新机器人的行：机器人身份多桌共用，几桌同时结算、加锁顺序不同会造成数据库互相等待(死锁) */
+  await soft(query(`UPDATE gdo_players SET games_played=games_played+1 WHERE id = ANY($1::int[]) AND is_bot IS NOT TRUE`, [allIds]), 'games_played');
   const winnerIds = state.finishOrder.filter(f => f.team === result.winnerTeam).map(f => f.playerId);
   if (winnerIds.length) {
-    await query(`UPDATE gdo_players SET games_won=games_won+1 WHERE id = ANY($1::int[])`, [winnerIds]);
+    await soft(query(`UPDATE gdo_players SET games_won=games_won+1 WHERE id = ANY($1::int[]) AND is_bot IS NOT TRUE`, [winnerIds]), 'games_won');
   }
 
-  const wrow = await queryOne('SELECT wins_team1, wins_team2 FROM gdo6_rooms WHERE room_code=$1', [state.roomCode]);
+  const wrow = await soft(queryOne('SELECT wins_team1, wins_team2 FROM gdo6_rooms WHERE room_code=$1', [state.roomCode]), 'wins');
   io.to(state.roomCode).emit('round:result', {
     finishOrder:  state.finishOrder,
     resultType:   result.resultType,
@@ -472,7 +547,10 @@ async function _writeRoundResult(io, state, result, is6p, new1 = 0, new2 = 0, tr
   });
 
   clearAllGraceTimers(state);
-  gameStates.delete(state.roomCode);
+  if (gameStates.get(state.roomCode) === state) gameStates.delete(state.roomCode);
+  /* 续局不能只靠玩家浏览器的 15 秒倒计时(切后台会停)：服务端到点兜底发下一局 */
+  const filler = botFill.get('6p');
+  if (filler) filler.ensureNext(io, state.roomCode, 20000);
 }
 
 /* ─── 六人进贡阶段初始化（由 matchmaking 调用）──── */
@@ -486,7 +564,7 @@ async function startTributePhase(io, roomCode, tributeInfo) {
     if (headObj) { state.turnSeat = headObj.seat; state.leadSeat = headObj.seat; }
     state.tributePhase = null;
     await persistState(state);
-    await query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]);
+    await soft(query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]), 'clear tribute');
     io.to(roomCode).emit('game:starting', { roomCode, roundId: state.roundId });
     startTurnTimer(io, state);
     return true;
@@ -505,7 +583,7 @@ async function startTributePhase(io, roomCode, tributeInfo) {
     if (headSeatObj) { state.turnSeat = headSeatObj.seat; state.leadSeat = headSeatObj.seat; }
     state.tributePhase = null;
     await persistState(state);
-    await query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]);
+    await soft(query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]), 'clear tribute');
     io.to(roomCode).emit('tribute:resisted', {
       headPlayerId: tributeInfo.headPlayerId, threshold: teamSize
     });
@@ -543,7 +621,7 @@ async function startTributePhase(io, roomCode, tributeInfo) {
   if (pendingCount === 0) {
     if (headSeatObj) { state.turnSeat = headSeatObj.seat; state.leadSeat = headSeatObj.seat; }
     await persistState(state);
-    await query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]);
+    await soft(query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [roomCode]), 'clear tribute');
     io.to(roomCode).emit('game:starting', { roomCode, roundId: state.roundId });
     startTurnTimer(io, state);
     return true;
@@ -748,6 +826,7 @@ function armTieSchedule(io, state) {
         if (!(gameStates.get(state.roomCode) === state && state.tributePhase && state.tributePhase.tieResolve === tr)) return;
         const idx = Math.min(Math.floor((Date.now() - tr.startedAt) / tr.windowMs), tr.remaining.length - 1);
         io.to(state.roomCode).emit('tribute:tie_turn', { activeGiverId: tr.remaining[idx] });
+        driveTributeBots(io, state).catch(e => console.error('[tie_turn:bots]', e.message));
       }, ms - elapsed));
     }
   }
@@ -828,12 +907,12 @@ async function finalizeTribute(io, state) {
   const ls = state.tributePhase.leadSeat;
   if (ls != null) { state.turnSeat = ls; state.leadSeat = ls; }
   state.tributePhase = null;
-  await query(
+  await soft(query(
     `UPDATE gdo6_rounds SET hands_json=$1, current_hands_json=$1 WHERE id=$2`,
     [JSON.stringify(state.hands), state.roundId]
-  );
+  ), 'tribute hands');
   await persistState(state);
-  await query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [state.roomCode]);
+  await soft(query(`UPDATE gdo6_rooms SET tribute_json=NULL WHERE room_code=$1`, [state.roomCode]), 'clear tribute');
   io.to(state.roomCode).emit('tribute:done', {});
   io.to(state.roomCode).emit('game:starting', { roomCode: state.roomCode, roundId: state.roundId });
   startTurnTimer(io, state);
@@ -905,6 +984,8 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
   if (state.lastPlay && !beatFn(playType, state.lastPlay.playType))
     return { error: `出牌需要压过：${state.lastPlay.playType.label}` };
 
+  clearTurnTimer(state);            // 这一手已成立：旧计时立刻作废，免得写库期间误触发到下一家头上
+  state.turnDue = Date.now();       // 若随后意外中断，看门狗会接手
   state.hands[String(playerId)] = newHand;
   const isLead = !state.lastPlay;   // 本墩首发(领出)，供记牌/主攻判断
   state.lastPlay  = { seat: mySeat.seat, name: mySeat.name, cards, playType };
@@ -928,7 +1009,7 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
     });
   }
 
-  if (isAuto) {
+  if (isAuto && !mySeat.bot) {          // 补位机器人是正常出牌，不提示"超时"
     io.to(state.roomCode).emit('game:auto_played', {
       seat: mySeat.seat, name: mySeat.name, cards
     });
@@ -975,8 +1056,8 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
     /* 摊牌：把提前出局方手里剩的牌亮给全场看，停留 10 秒后再切到结算页/重新发牌 */
     if (revealHands.length) io.to(state.roomCode).emit('game:reveal_hands', { hands: revealHands });
     setTimeout(() => {
-      const finish = state.gameMode === '6p' ? finishRound6p(io, state) : finishRound(io, state);
-      finish.catch(e => console.error('[finishRound_delayed]', e.message));
+      if (gameStates.get(state.roomCode) !== state) return;   // 展示期间房间已关闭 → 不再结算，避免把关掉的房间又写活
+      finishSafely(io, state);
     }, REVEAL_DISPLAY_MS);
     return { ok: true };
   }
@@ -997,6 +1078,8 @@ async function applyPass(io, state, playerId, isAuto = false) {
 
   if (!state.lastPlay) return { error: '先出方必须出牌，不能不出' };
 
+  clearTurnTimer(state);
+  state.turnDue = Date.now();
   state.passCount++;
   state.firstMove = false;
   state.seatPlays[mySeat.seat] = { pass: true };   // 该家"不出"贴座位
@@ -1004,7 +1087,7 @@ async function applyPass(io, state, playerId, isAuto = false) {
   /* 不出方位置提示"不出"（跟随出牌方）*/
   io.to(state.roomCode).emit('player:passed', { seat: mySeat.seat, name: mySeat.name });
 
-  if (isAuto) {
+  if (isAuto && !mySeat.bot) {
     io.to(state.roomCode).emit('game:auto_passed', { seat: mySeat.seat, name: mySeat.name });
   }
 
@@ -1047,7 +1130,7 @@ async function closeAbandonedRoom(io, state) {
     clearTurnTimer(state);
     clearAllGraceTimers(state);
     gameStates.delete(state.roomCode);
-    await query(`UPDATE gdo6_rooms SET status='abandoned', is_full=FALSE WHERE room_code=$1`, [state.roomCode]);
+    await soft(query(`UPDATE gdo6_rooms SET status='abandoned', is_full=FALSE WHERE room_code=$1`, [state.roomCode]), 'close room');   // 写库失败也要通知大家离开；房间由巡检补关
     io.to(state.roomCode).emit('room:closed', {});
     console.log('[房间6] 🚪 全部托管(无人在线)，立即关闭 · ' + state.roomCode);
   } catch (e) { console.error('[closeAbandonedRoom6]', e.message); }
@@ -1056,7 +1139,9 @@ async function closeAbandonedRoom(io, state) {
 module.exports = function(io, socket) {
 
   /* ── 进入游戏页面，请求手牌 ── */
-  socket.on('game:request_hand', async function(data) {
+  socket.on('game:request_hand', requestHand);
+  async function requestHand(data, tries) {
+    tries = typeof tries === 'number' ? tries : 0;
     try {
       const { token, roomCode } = data;
 
@@ -1084,11 +1169,14 @@ module.exports = function(io, socket) {
       socket.join(roomCode);
 
       const round = await queryOne(`
-        SELECT * FROM gdo6_rounds WHERE room_id=$1 ORDER BY round_number DESC LIMIT 1
+        SELECT * FROM gdo6_rounds WHERE room_id=$1 ORDER BY round_number DESC, id DESC LIMIT 1
       `, [seat.room_id]);
 
       /* ── 游戏尚未开始：等候状态 ── */
-      if (!round || !round.hands_json) {
+      /* 上一局已结算、下一局还没发(局间刷新/重连/刚顶替进来)：同样进等候态。
+         不能拿已结束那局的牌重建，否则会把旧局重打一遍、重复计分。 */
+      const between = !!(round && round.finished_at && !gameStates.get(roomCode));
+      if (!round || !round.hands_json || between) {
         const allSeats = await query(`
           SELECT s.seat, s.team, s.player_id, p.display_name AS name
           FROM gdo6_seats s JOIN gdo_players p ON p.id=s.player_id
@@ -1107,11 +1195,23 @@ module.exports = function(io, socket) {
         io.to(roomCode).emit('game:seat_update', {
           seats: allSeats, roomCode, mode: '6p', roomType: roomInfo.room_type
         });
+        const filler = botFill.get('6p');
+        if (filler && between) {
+          /* 这位的结算页倒计时已经没了 → 由服务端兜底续局(与客户端 15 秒倒计时等长；已续局则自动无效) */
+          filler.ensureNext(io, roomCode, 15000);
+        } else if (filler && allSeats.length < 6) filler.ensure(io, roomCode);
+        else if (filler) filler.ensureNext(io, roomCode, 5000);      // 已满员却还在等候：正常几百毫秒内就会发牌，5 秒没发就补发
         return;
       }
 
       let state = gameStates.get(roomCode);
-      if (!state) state = await rebuildState(roomCode, seat, round);
+      if (!state) { await rebuildOnce(io, roomCode, seat, round); state = gameStates.get(roomCode); }
+      if (!state) return socket.emit('room:closed', {});
+
+      /* 兜底：发牌的同一瞬间换了人，内存里还是旧玩家 → 以数据库座位为准同步过来 */
+      const stale = state.seats.find(s => s.seat === seat.seat);
+      if (stale && stale.playerId !== player.id)
+        remapSeatOwner(roomCode, seat.seat, stale.playerId, player.id, (await queryOne('SELECT display_name FROM gdo_players WHERE id=$1', [player.id])).display_name, io, socket.id);
 
       const mySeatObj = state.seats.find(s => s.playerId === player.id);
       if (mySeatObj) mySeatObj.socketId = socket.id;
@@ -1172,9 +1272,11 @@ module.exports = function(io, socket) {
 
     } catch (e) {
       console.error('[game:request_hand]', e.message);
+      /* 数据库瞬时出错不能让重连的人"人在桌上却没登记上"(会被当成离开而关桌) → 自动重试 4 次，再不行才提示刷新 */
+      if (tries < 4 && socket.connected) return setTimeout(() => requestHand(data, tries + 1), 700 * (tries + 1));
       socket.emit('game:error', { message: '获取手牌失败，请刷新重试' });
     }
-  });
+  }
 
   /* ── 出牌 ── */
   socket.on('play:cards', async function(data) {
@@ -1204,6 +1306,7 @@ module.exports = function(io, socket) {
      随后的 socket 'disconnect' 事件按老流程写入，280 秒顶替门槛从那一刻起算，逻辑不变。 */
   socket.on('game:leave_now', async function(data) {
     try {
+      socket.data.leftGame = true;                  // 断线处理据此判断：真人都走了就立即关桌
       const { token, roomCode } = data;
       const state = gameStates.get(roomCode);
       if (!state) return;
@@ -1292,6 +1395,7 @@ module.exports = function(io, socket) {
 
       const r = await applyTributeTiePick(io, state, player.id, card);
       if (r.error) return socket.emit('tribute:invalid', { message: r.error });
+      await driveTributeBots(io, state);   // 下一位若是机器人 → 直接选，不让人干等
     } catch (e) {
       console.error('[tribute:tie_pick]', e.message);
     }
@@ -1338,16 +1442,36 @@ module.exports = function(io, socket) {
 };
 
 module.exports.initGameState     = initGameState;
+/* 发牌中途失败时撤掉内存里的半成品牌局 */
+module.exports.dropState = function(roomCode) {
+  const st = gameStates.get(roomCode);
+  if (!st) return;
+  clearTurnTimer(st); clearTributeTimer(st); clearTieTimers(st); clearAllGraceTimers(st);
+  gameStates.delete(roomCode);
+};
 module.exports.startTributePhase = startTributePhase;
 
+/* 看门狗：由 socket/index.js 启动时注册 */
+module.exports.startWatchdog = (io) => startWatchdog('6', gameStates, {
+  restartTurn:  (st) => startTurnTimer(io, st),
+  forceTurn:    (st) => forceTurn(io, st),
+  forceTribute: (st) => forceTribute(io, st)
+});
+
 /* 供 matchmaking6 在"局中顶替托管座"时调用；与 game.js 的同名函数逻辑一致(四人六人对称)。 */
-module.exports.remapSeatOwner = function(roomCode, seatNum, oldPlayerId, newPlayerId, newName) {
+module.exports.remapSeatOwner = remapSeatOwner;
+function remapSeatOwner(roomCode, seatNum, oldPlayerId, newPlayerId, newName, io, socketId) {
   const state = gameStates.get(roomCode);
   if (!state) return;
   const s = state.seats.find(x => x.seat === seatNum);
   if (!s) return;
+  if (s.playerId !== oldPlayerId) return;      // 内存座位已不是这位旧玩家，不能误改
+  const wasBot = s.bot;
   s.playerId = newPlayerId;
+  s.bot = false;                               // 真人接手，机器人立即停止代打
+  if (socketId) s.socketId = socketId;         // 先挂上当前连接：若随后没进牌桌就走了，也能按掉线流程托管
   if (newName) s.name = newName;
+  botFill.remapIds(state, oldPlayerId, newPlayerId, newName);
 
   const oldKey = String(oldPlayerId), newKey = String(newPlayerId);
   if (state.hands && Object.prototype.hasOwnProperty.call(state.hands, oldKey)) {
@@ -1369,7 +1493,12 @@ module.exports.remapSeatOwner = function(roomCode, seatNum, oldPlayerId, newPlay
     });
     if (state.tributePhase.tributeLeadId === oldPlayerId) state.tributePhase.tributeLeadId = newPlayerId;
   }
-};
+  /* 正轮到这个机器人出牌时被顶替：按真人时长重新计时 */
+  if (wasBot && io) {
+    if (state.turnSeat === seatNum) startTurnTimer(io, state);
+    broadcastState(io, state);
+  }
+}
 
 /* 供机器人测试系统"停止/撤组"时即时清场：仅当房间【无真人在线】才强制关闭，绝不踢真人 */
 module.exports.closeRoomByCode = async function(io, roomCode) {
@@ -1395,7 +1524,13 @@ module.exports.seedDisconnectedFromDb = function(io, state, seatConnMap) {
   for (const s of state.seats) {
     if (seatConnMap[s.seat] === false) state.disconnected.add(s.seat);
   }
-  if (state.tributePhase) driveTributeBots(io, state).catch(e => console.error('[seed-tribute6]', e.message));
+  if (state.tributePhase && state.seats.some(s => s.bot)) {
+    /* 有补位机器人：等真人看清新牌再供/还，不要一闪而过 */
+    setTimeout(() => {
+      if (gameStates.get(state.roomCode) !== state || !state.tributePhase) return;
+      driveTributeBots(io, state).then(() => armTributeTimer(io, state)).catch(e => console.error('[seed-tribute:bots]', e.message));
+    }, 3000);
+  } else if (state.tributePhase) driveTributeBots(io, state).catch(e => console.error('[seed-tribute6]', e.message));
 };
 
 /* 供离线集成测试使用（阶段十）*/

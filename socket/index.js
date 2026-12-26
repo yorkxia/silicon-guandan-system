@@ -14,6 +14,9 @@ module.exports = function(io) {
 
   /* 全局房间守护：满12h且过半掉线 → 120s → 关闭（四人 io + 六人 io6）*/
   startRoomMonitor(io, io6);
+  /* 牌局看门狗：任何原因导致的停顿都会被自动推进 */
+  game.startWatchdog(io);
+  game6.startWatchdog(io6);
   io6.on('connection', async function(socket) {
     /* 被封禁 IP 直接断开，不给任何操作机会 */
     if (await rateGuard.isBlocked(rateGuard.ipOf(socket))) { socket.disconnect(true); return; }

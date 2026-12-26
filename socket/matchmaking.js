@@ -2,11 +2,13 @@
 const { query, queryOne } = require('../db/init');
 const {
   getOrCreatePlayer, createRoom, findOrCreateOpenRoom, findRevivalRoom,
+  findHumanWaitingRoom, findBotSeatRoom,
   joinRoomByCode, createFirstSeat, getRoomState, swapSeats
 } = require('../db/gdo');
 const { createDoubleDeck, createTripleDeck, shuffle, deal4, deal6 } = require('../utils/cards');
 const rateGuard = require('./rateGuard');
-const { initGameState, startTributePhase, seedDisconnectedFromDb, remapSeatOwner } = require('./game');
+const botFill = require('./botFill');
+const { initGameState, startTributePhase, seedDisconnectedFromDb, remapSeatOwner, closeRoomByCode, dropState } = require('./game');
 
 /* 从 socket 握手取玩家来源信息：IP（用于地理定位）+ channel（访问渠道，客户端在连接 query 传入） */
 function sockMeta(socket) {
@@ -99,11 +101,45 @@ async function dealAndStart(io, roomCode, state) {
   releaseSeatLock(io, roomCode);   // 等候室座位互换锁也一并清掉（开局后等候层不再显示，锁已无意义）
   /* 并发锁：只有把 waiting→playing 抢到的调用才继续发牌，
      避免多端 room:ready / round:autostart 同时触发导致重复发牌 */
-  const claimed = await query(
-    `UPDATE gdo_rooms SET status='playing' WHERE room_code=$1 AND status='waiting' RETURNING id`,
-    [roomCode]
-  );
+  let claimed;
+  try {
+    claimed = await query(
+      `UPDATE gdo_rooms SET status='playing' WHERE room_code=$1 AND status='waiting' RETURNING id`,
+      [roomCode]
+    );
+  } catch (e) { ensureNext(io, roomCode, 3000); throw e; }      // 没抢到是因为数据库报错 → 稍后自动重发
   if (!claimed.length) return;
+  try { await dealClaimed(io, roomCode, state); }
+  catch (e) {
+    /* 抢到发牌权后中途失败：必须退回 waiting，否则房间永远停在"进行中"却没有牌 */
+    console.error(`[发牌] ${roomCode} 失败，3 秒后重试：`, e && e.message);
+    dropState(roomCode);
+    for (let i = 0; i < 30; i++) {                 // 退回也要写库：失败就隔 3 秒再试，直到成功（仍不行由巡检恢复）
+      try { await query(`UPDATE gdo_rooms SET status='waiting' WHERE room_code=$1 AND status='playing'`, [roomCode]); break; }
+      catch (e2) { console.error('[发牌] 退回等候失败，稍后再试：', e2 && e2.message); await new Promise(r => setTimeout(r, 3000)); }
+    }
+    ensureNext(io, roomCode, 3000);
+  }
+}
+
+/* 续局/发牌兜底：到点仍在等候且满员 → 强制发牌；数据库报错则隔 5 秒再试（最多 60 次≈5 分钟）*/
+const nextJobs = new Map();
+function ensureNext(io, roomCode, ms, tries) {
+  /* 已有更早的安排就保留它：不能因为有人反复重连而一再推迟，否则下一局永远发不出来 */
+  const at = Date.now() + ms, old = nextJobs.get(roomCode);
+  if (old && old.at <= at) return;
+  if (old) clearTimeout(old.timer);
+  nextJobs.set(roomCode, { at, timer: setTimeout(async () => {
+    nextJobs.delete(roomCode);
+    try { await tryStartNextRound(io, roomCode, true); }
+    catch (e) {
+      console.error('[续局兜底]', roomCode, e && e.message);
+      if ((tries || 0) < 150) ensureNext(io, roomCode, 2000, (tries || 0) + 1);
+    }
+  }, ms) });
+}
+
+async function dealClaimed(io, roomCode, state) {
   const is6p = state.room.game_mode === '6p';
   const deck  = shuffle(is6p ? createTripleDeck() : createDoubleDeck());
   const halves = is6p ? deal6(deck) : deal4(deck);
@@ -135,7 +171,7 @@ async function dealAndStart(io, roomCode, state) {
     roomCode, roundId, state.room.id,
     sortedSeats.map(s => ({
       seat: s.seat, team: s.team,
-      playerId: s.player_id, name: s.display_name
+      playerId: s.player_id, name: s.display_name, bot: !!s.is_fill   // bot=补位机器人，由服务端直接出牌
     })),
     hands,
     state.room.level_team1, state.room.level_team2, state.room.game_mode, bankerTeam
@@ -188,12 +224,45 @@ async function tryStartNextRound(io, roomCode, force) {
   if (!state || state.room.status !== 'waiting') return;
   const need = state.room.game_mode === '6p' ? 6 : 4;
   if (state.seats.length !== need) return;
+  /* 一个真人都不在场 → 不再发新局(机器人绝不自己打下去)；房间由 closeIfNoHumans/巡检关闭 */
+  if (!state.seats.some(s => s.is_connected && !s.is_fill)) return;
   const offline           = state.seats.filter(s => !s.is_connected).length;
   const majorityOffline   = offline * 2 > state.seats.length;
-  const connectedAllReady = state.seats.every(s => s.is_ready || !s.is_connected);
+  const connectedAllReady = state.seats.every(s => s.is_ready || !s.is_connected || s.is_fill);   // 补位机器人永远就绪
   if (force || (connectedAllReady && !majorityOffline)) {
     await dealAndStart(io, roomCode, state);
   }
+}
+
+/* 机器人补位：开关与 30 秒计时见 botFill.js */
+const filler = botFill.register('4p', {
+  getRoomState, broadcastWaiting, dealAndStart, ensureNext,
+  isLocked: (roomCode) => seatLocks.has(roomCode)
+});
+
+/* 真人顶替机器人座位后的收尾：同步内存对局态；若顶替的是测试机器人(自带连接)，让它离桌另找位 */
+function settleTakeover(io, socket, roomCode, r, player) {
+  if (r.midRound) remapSeatOwner(roomCode, r.seat, r.oldPlayerId, player.id, player.display_name, io, socket.id);
+  if (r.botSocketId) {
+    io.in(r.botSocketId).socketsLeave(roomCode);
+    io.to(r.botSocketId).emit('game:seat_taken', { mode: '4p' });
+  }
+}
+
+/* 真人全部退出 → 尽快关桌（已开赛的随机/亲友房都算；机器人不留下来自己打）
+   · 最后一位真人点"退出比赛" → 立即关；
+   · 断线(关页面/断网/刷新) → 留 EMPTY_CLOSE_S 秒给他回来，没人回来就关。
+   未开赛的等候房不在此列(亲友房主切到微信发房间号时会短暂断线)；测试机器人的桌由 botRunner 管。*/
+const EMPTY_CLOSE_S = 15;
+async function closeIfNoHumans(io, roomId) {
+  const r = await queryOne(`
+    SELECT r.room_code FROM gdo_rooms r
+    WHERE r.id=$1 AND r.status IN ('waiting','playing') AND r.started_at IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM gdo_seats s JOIN gdo_players p ON p.id=s.player_id
+        WHERE s.room_id=r.id AND (p.player_token LIKE 'botsim:%' OR (p.is_bot IS NOT TRUE
+          AND (s.is_connected OR s.disconnected_at > NOW() - INTERVAL '${EMPTY_CLOSE_S - 1} seconds'))))`, [roomId]);
+  if (r) await closeRoomByCode(io, r.room_code);
 }
 
 /* ══════════════════════════════════════════════════
@@ -231,11 +300,14 @@ module.exports = function(io, socket) {
          原玩友仍可随时重连回原座（走上面的"回原房"分支，优先级更高）。
          局中(midRound)接手：要先把正在跑的内存对局态(手牌等)同步成新玩家，
          再让客户端跳转进游戏页请求手牌，否则会看到空手牌。*/
-      const reviveCode = await findRevivalRoom(mode);
+      const isBot = rateGuard.isBot(socket);
+      /* 真人优先：有真人在等 → 去和真人凑桌；否则有机器人的牌桌 → 立刻顶替一个机器人 */
+      const humanRoom = isBot ? null : await findHumanWaitingRoom(mode);
+      const reviveCode = (!isBot && !humanRoom && await findBotSeatRoom(mode)) || await findRevivalRoom(mode);
       if (reviveCode) {
-        const rr = await joinRoomByCode(reviveCode, player.id, socket.id);
+        const rr = await joinRoomByCode(reviveCode, player.id, socket.id, { isBot });
         if (!rr.error && rr.takeover) {
-          if (rr.midRound) remapSeatOwner(reviveCode, rr.seat, rr.oldPlayerId, player.id, player.display_name);
+          settleTakeover(io, socket, reviveCode, rr, player);
           socket.join(reviveCode);
           socket.emit('queue:joined', { roomCode: reviveCode });
           const rst = await getRoomState(reviveCode);
@@ -247,12 +319,17 @@ module.exports = function(io, socket) {
       }
 
       /* 否则进"尚未开赛、还在填人"的房间(findOrCreateOpenRoom 只返回 is_full=FALSE)。*/
-      const roomCode = await findOrCreateOpenRoom(mode);
-      const result   = await joinRoomByCode(roomCode, player.id, socket.id);
+      const roomCode = humanRoom || await findOrCreateOpenRoom(mode);
+      const result   = await joinRoomByCode(roomCode, player.id, socket.id, { isBot });
       if (result.error) return socket.emit('queue:error', { message: result.error });
 
       socket.join(roomCode);
       socket.emit('queue:joined', { roomCode });
+      if (result.takeover) {                      // 排队瞬间该房刚被机器人补满开赛 → 已顶替其中一个机器人
+        settleTakeover(io, socket, roomCode, result, player);
+        await broadcastWaiting(io, roomCode, await getRoomState(roomCode));
+        return;
+      }
 
       const state = await getRoomState(roomCode);
       await broadcastWaiting(io, roomCode, state);
@@ -263,6 +340,7 @@ module.exports = function(io, socket) {
         /* 为下一批玩家自动建新房间 */
         findOrCreateOpenRoom(mode).catch(e => console.error('[auto-room]', e.message));
       } else {
+        if (!isBot) filler.onHumanJoin(io, roomCode);   // 30 秒内没有新的真人加入 → 机器人补位(需后台开关打开)
         await armRoomTimer(io, roomCode);   // 不满员：启动"等待5分钟→警告40秒→永久关闭"计时
       }
     } catch (e) {
@@ -304,6 +382,7 @@ module.exports = function(io, socket) {
 
       const state = { room, seats: [{ ...seat, display_name: player.display_name }] };
       await broadcastWaiting(io, room.room_code, state);
+      filler.onHumanJoin(io, room.room_code);
     } catch (e) {
       console.error('[room:create]', e.message);
       socket.emit('room:error', { message: '创建房间失败' });
@@ -319,12 +398,10 @@ module.exports = function(io, socket) {
       if (!roomCode) return socket.emit('room:error', { message: '请输入房间号' });
       const player = await getOrCreatePlayer(token, name, sockMeta(socket));
       const code   = roomCode.trim().toUpperCase();
-      const result = await joinRoomByCode(code, player.id, socket.id);
+      const result = await joinRoomByCode(code, player.id, socket.id, { isBot: rateGuard.isBot(socket) });
       if (result.error) return socket.emit('room:error', { message: result.error });
 
-      if (result.takeover && result.midRound) {
-        remapSeatOwner(code, result.seat, result.oldPlayerId, player.id, player.display_name);
-      }
+      if (result.takeover) settleTakeover(io, socket, code, result, player);
 
       socket.join(code);
       socket.emit('room:joined', { roomCode: code, playerId: player.id });
@@ -333,8 +410,12 @@ module.exports = function(io, socket) {
       await broadcastWaiting(io, code, state);
 
       const need = state.room.game_mode === '6p' ? 6 : 4;
-      if (!result.midRound && state.seats.length >= need) {
+      /* 局间顶替机器人：别人还在看结算页，等正常续局，不抢着发牌 */
+      const between = result.botSeat && parseInt(state.room.round_count || 0) > 0;
+      if (!result.midRound && !between && state.seats.length >= need) {
         await dealAndStart(io, code, state);
+      } else if (state.seats.length < need && !result.reconnect) {
+        filler.onHumanJoin(io, code);
       }
     } catch (e) {
       console.error('[room:join]', e.message);
@@ -440,7 +521,14 @@ module.exports = function(io, socket) {
   /* ── 断线处理 ── */
   socket.on('disconnect', async function() {
     try {
-      await query(`UPDATE gdo_seats SET is_connected=FALSE, disconnected_at=NOW() WHERE socket_id=$1`, [socket.id]);
+      const left = !!socket.data.leftGame;        // 主动点了"退出比赛"：不留回来的时间
+      const seats = await query(
+        `UPDATE gdo_seats SET is_connected=FALSE, disconnected_at=NOW() - ($2 * INTERVAL '1 second') WHERE socket_id=$1 RETURNING room_id`,
+        [socket.id, left ? EMPTY_CLOSE_S : 0]);
+      for (const s of seats) {
+        const check = () => closeIfNoHumans(io, s.room_id).catch(e => console.error('[empty-close]', e.message));
+        if (left) check(); else setTimeout(check, EMPTY_CLOSE_S * 1000);
+      }
       await query(
         `UPDATE gdo_queue SET status='cancelled' WHERE socket_id=$1 AND status='waiting'`,
         [socket.id]

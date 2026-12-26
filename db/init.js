@@ -8,16 +8,26 @@ const bcrypt = require('bcryptjs');
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
-  max: parseInt(process.env.PG_POOL_MAX || '10', 10)
+  max: parseInt(process.env.PG_POOL_MAX || '10', 10),
+  /* 任何一次取连接/查询都必须有上限：数据库卡住时宁可报错重试，也不能让牌局无限期等下去 */
+  connectionTimeoutMillis: 10000,
+  query_timeout: 30000,
+  keepAlive: true
 });
+/* 空闲连接被数据库端断开时 pg 会在 pool 上抛 'error'；没人接就成了 uncaughtException，整个服务会退出 */
+pool.on('error', (e) => console.error('[db] 空闲连接断开（已自动剔除，下次查询会新建）：', e && e.message));
 
 async function query(sql, params = []) {
   const client = await pool.connect();
+  let broken = false;
   try {
     const result = await client.query(sql, params);
     return result.rows;
+  } catch (e) {
+    broken = !e.code || /^(08|57P)/.test(e.code);   // 超时/断线(而非 SQL 本身报错)：这条连接不能再放回池里
+    throw e;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }
 
@@ -30,16 +40,17 @@ async function queryOne(sql, params = []) {
    中途绝不能只改一半"的操作要用它，不能像 query() 那样每条语句各自占一个连接自动提交）*/
 async function withTransaction(fn) {
   const client = await pool.connect();
+  let broken = false;
   try {
     await client.query('BEGIN');
     const result = await fn(client);
     await client.query('COMMIT');
     return result;
   } catch (e) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) { broken = true; }   // 回滚都失败 → 丢弃连接(数据库会自动回滚)
     throw e;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }
 

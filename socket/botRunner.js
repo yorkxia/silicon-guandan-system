@@ -20,6 +20,7 @@ try { ioClient = require('socket.io-client').io; }
 catch (e) { console.error('[botsim] socket.io-client 未就绪，机器人功能不可用（不影响主服务）：', e && (e.message || e)); }
 const { query } = require('../db/init');
 const { pickBotPlay } = require('../utils/bot');
+const botFill = require('./botFill');
 const { detectType, detectType6p } = require('../utils/cardTypes');
 
 const PORT    = process.env.PORT || 3000;
@@ -50,6 +51,7 @@ const RUN = {
   enabled:   false,
   startedAt: 0,
   lastError: '',
+  modes:     '',          // 允许开桌的赛制，由后台「4人及6人赛事系统设置」的随机参赛开关决定
   groups:    {},          // gid('A'|'B') -> { bots:[], startedAt, startNextTimer, stopTimer }
   pollTimer: null
 };
@@ -269,8 +271,8 @@ async function launchGroup(gid) {
   /* 同组机器人错峰 300ms 依次加入 → 让第一个先建好房，其余依次填入同一桌，
      避免并发 findOrCreateOpenRoom 竞态各自开出多张半空桌 */
   const specs = [];
-  for (let i = 0; i < four; i++) specs.push('4p');
-  for (let i = 0; i < six;  i++) specs.push('6p');
+  if (RUN.modes.includes('4p')) for (let i = 0; i < four; i++) specs.push('4p');
+  if (RUN.modes.includes('6p')) for (let i = 0; i < six;  i++) specs.push('6p');
   specs.forEach((mode, idx) => {
     const t = setTimeout(() => { if (RUN.groups[gid] === g) g.bots.push(makeBot(gid, mode)); }, idx * 300);
     if (t && t.unref) t.unref();
@@ -313,7 +315,7 @@ async function markBotPlayers() {
   try { await query(`UPDATE gdo_players SET is_bot=TRUE WHERE player_token LIKE 'botsim:%' AND is_bot IS NOT TRUE`); } catch (e) {}
 }
 
-/* 兜底清场：DB 级扫描【所有】含机器人(token botsim: 或 is_bot)且【无真人在线】的活跃随机房并强制关闭。
+/* 兜底清场：DB 级扫描【所有】含测试机器人(token botsim:；不含补位机器人 botfill:，那种桌由真人掉线流程收)且【无真人在线】的活跃随机房并强制关闭。
    用于"停止"时彻底终结机器人赛事——即便有内存未跟踪的残留房/旧实例/重连幽灵也一并清掉。绝不动真人房。*/
 async function closeAllBotRooms() {
   try {
@@ -323,7 +325,7 @@ async function closeAllBotRooms() {
       SELECT DISTINCT r.room_code FROM gdo_rooms r
       JOIN gdo_seats s ON s.room_id=r.id JOIN gdo_players p ON p.id=s.player_id
       WHERE r.status IN ('waiting','playing')
-        AND (p.player_token LIKE 'botsim:%' OR p.is_bot=TRUE)
+        AND p.player_token LIKE 'botsim:%'
         AND NOT EXISTS (SELECT 1 FROM gdo_seats s2 JOIN gdo_players p2 ON p2.id=s2.player_id
                         WHERE s2.room_id=r.id AND s2.is_connected=TRUE
                           AND p2.is_bot IS NOT TRUE AND p2.player_token NOT LIKE 'botsim:%')`);
@@ -332,7 +334,7 @@ async function closeAllBotRooms() {
       SELECT DISTINCT r.room_code FROM gdo6_rooms r
       JOIN gdo6_seats s ON s.room_id=r.id JOIN gdo_players p ON p.id=s.player_id
       WHERE r.status IN ('waiting','playing')
-        AND (p.player_token LIKE 'botsim:%' OR p.is_bot=TRUE)
+        AND p.player_token LIKE 'botsim:%'
         AND NOT EXISTS (SELECT 1 FROM gdo6_seats s2 JOIN gdo_players p2 ON p2.id=s2.player_id
                         WHERE s2.room_id=r.id AND s2.is_connected=TRUE
                           AND p2.is_bot IS NOT TRUE AND p2.player_token NOT LIKE 'botsim:%')`);
@@ -404,7 +406,12 @@ async function maybeCleanup() {
 /* ── 主轮询：跟随管理员开关启停 + 写状态 + 每日清理（每 12s）── */
 async function poll() {
   try {
-    const want = (await getSetting('bot_sim_enabled', '0')) === '1';
+    /* 后台「4人及6人赛事系统设置」没选某赛制的随机参赛 → 测试机器人也不得主动进该赛制 */
+    const fill = await botFill.getSettings();
+    const modes = ['4p', '6p'].filter(m => fill[m + '_random']).join(',');
+    const want = (await getSetting('bot_sim_enabled', '0')) === '1' && !!modes;
+    if (RUN.enabled && want && modes !== RUN.modes) stop();       // 选择有变：撤下重开
+    RUN.modes = modes;
     if (want && !RUN.enabled) await start();
     else if (!want && RUN.enabled) stop();
     await markBotPlayers();                    // 给机器人玩家打标记(玩家行在 queue:join 后才创建)

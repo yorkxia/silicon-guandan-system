@@ -35,7 +35,15 @@ async function createRoom(type) {
 
 /* ── 按房间码加座（含断线重连）──
    2026-08-21：调整判断顺序 + 放开局中接替，理由与 db/gdo.js 的同名函数一致(四人六人对称)。 */
-async function joinRoomByCode(roomCode, playerId, socketId) {
+const { remapTributeJson } = require('../socket/botFill');
+async function joinRoomByCode(roomCode, playerId, socketId, opts) {
+  /* 与别人(或补位机器人)同一瞬间抢同一空位 → 唯一约束冲突，重新找位而不是报"加入失败" */
+  for (let i = 0; ; i++) {
+    try { return await _joinRoomByCode(roomCode, playerId, socketId, opts || {}); }
+    catch (e) { if (e.code !== '23505' || i >= 4) throw e; }
+  }
+}
+async function _joinRoomByCode(roomCode, playerId, socketId, opts) {
   const room = await queryOne('SELECT * FROM gdo6_rooms WHERE room_code=$1', [roomCode]);
   if (!room) return { error: '房间不存在' };
   if (room.status === 'finished')  return { error: '房间已结束' };
@@ -51,6 +59,23 @@ async function joinRoomByCode(roomCode, playerId, socketId) {
   }
 
   if (seats.length >= MAX_SEAT) {
+    /* 机器人座位：真人随时可以顶替，局中局间都行、不用等冷却（机器人永远只是临时补位）*/
+    if (!opts.isBot) {
+      const bots = await query(
+        `SELECT s.id, s.seat, s.player_id, s.socket_id FROM gdo6_seats s JOIN gdo_players p ON p.id=s.player_id
+          WHERE s.room_id=$1 AND (p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%') ORDER BY s.seat`, [room.id]);
+      for (const b of bots) {
+        const got = await query(
+          `UPDATE gdo6_seats SET player_id=$1, socket_id=$2, is_connected=TRUE, disconnected_at=NULL, is_ready=FALSE
+            WHERE id=$3 AND player_id=$4 RETURNING id`, [playerId, socketId, b.id, b.player_id]);
+        if (!got.length) continue;                 // 刚被另一位真人抢先顶替 → 换下一个机器人座位
+        const now = await queryOne('SELECT status, tribute_json FROM gdo6_rooms WHERE id=$1', [room.id]);
+        if (now.tribute_json)
+          await query('UPDATE gdo6_rooms SET tribute_json=$1 WHERE id=$2', [remapTributeJson(now.tribute_json, b.player_id, playerId), room.id]);
+        return { room, seat: b.seat, takeover: true, botSeat: true, botSocketId: b.socket_id,
+                 oldPlayerId: b.player_id, midRound: now.status === 'playing' };
+      }
+    }
     /* 房间已满：只要存在「掉线满 220 秒(机器人托管超过180秒)的空座」，就允许新玩家接手
        （开放纳新，局间/局中均可）。接手座号+队伍不变，本局局分由新玩家继承、下一局照常发新牌；
        清掉本局进贡以免按旧玩家ID查手牌错乱。刚掉线不久(未满220秒)的座位不算数——
@@ -101,7 +126,8 @@ async function getRoomState(roomCode) {
   const room = await queryOne('SELECT * FROM gdo6_rooms WHERE room_code=$1', [roomCode]);
   if (!room) return null;
   const seats = await query(
-    `SELECT s.*, p.display_name
+    `SELECT s.*, p.display_name, (p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%') AS is_bot,
+            (p.is_bot IS TRUE AND p.player_token LIKE 'botfill:%') AS is_fill
      FROM gdo6_seats s
      JOIN gdo_players p ON p.id = s.player_id
      WHERE s.room_id = $1 ORDER BY s.seat`,
@@ -165,7 +191,29 @@ async function findRevivalRoom() {
   return row ? row.room_code : null;
 }
 
+/* ── 随机参赛找座：① 有真人在等的未满房(先让真人凑到一起)；② 有机器人的牌桌(真人多的优先，进去顶替机器人)── */
+async function findHumanWaitingRoom() {
+  const row = await queryOne(`
+    SELECT r.room_code FROM gdo6_rooms r JOIN gdo6_seats s ON s.room_id=r.id JOIN gdo_players p ON p.id=s.player_id
+    WHERE r.status='waiting' AND r.room_type='random' AND r.is_full=FALSE
+    GROUP BY r.id HAVING COUNT(*) < $1 AND bool_or(s.is_connected AND NOT (p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%'))
+    ORDER BY r.created_at LIMIT 1`, [MAX_SEAT]);
+  return row ? row.room_code : null;
+}
+async function findBotSeatRoom() {
+  const row = await queryOne(`
+    SELECT r.room_code FROM gdo6_rooms r JOIN gdo6_seats s ON s.room_id=r.id JOIN gdo_players p ON p.id=s.player_id
+    WHERE r.status IN ('waiting','playing') AND r.room_type='random'
+    GROUP BY r.id
+    HAVING COUNT(*) = $1 AND bool_or((p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%'))
+       AND (bool_or(s.is_connected AND NOT (p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%')) OR bool_or(p.player_token LIKE 'botsim:%'))
+    ORDER BY COUNT(*) FILTER (WHERE s.is_connected AND NOT (p.is_bot IS TRUE OR p.player_token LIKE 'botsim:%')) DESC, r.created_at LIMIT 1`, [MAX_SEAT]);
+  return row ? row.room_code : null;
+}
+
 module.exports = {
+  findHumanWaitingRoom,
+  findBotSeatRoom,
   getOrCreatePlayer,     // 复用四人的玩家层（共用 gdo_players）
   levelName,
   createRoom,

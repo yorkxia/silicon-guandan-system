@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>4人及6人赛事系统设置</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <style>
+    .ms-row { display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding:20px 0; border-bottom:1px solid #ECF0F1; }
+    .ms-row:last-child { border-bottom:0; }
+    .ms-title { width:110px; font-weight:700; font-size:1.05rem; color:var(--dark); }
+    .ms-btn { flex:1 1 230px; max-width:320px; display:flex; align-items:center; justify-content:space-between; gap:12px;
+      padding:16px 18px; border:2px solid #D5D8DC; border-radius:12px; background:#fff; color:var(--text); font:inherit; font-weight:700; cursor:pointer; }
+    .ms-btn:hover { border-color:var(--gold); }
+    .ms-btn:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+    .ms-btn[aria-pressed="true"] { border-color:#1E8449; background:#EAF7EF; color:#145A32; }
+    .ms-btn[disabled] { opacity:.6; cursor:wait; }
+    .ms-state { font-size:.82rem; padding:3px 10px; border-radius:12px; background:#ECF0F1; white-space:nowrap; }
+    .ms-btn[aria-pressed="true"] .ms-state { background:#1E8449; color:#fff; }
+    .ms-help { margin:0; padding-left:20px; line-height:1.9; }
+    .ms-msg { min-height:1.5em; margin-top:10px; font-weight:600; }
+  </style>
+</head>
+<body>
+<div class="admin-wrap">
+  <%- include('../partials/admin-sidebar') %>
+
+  <main class="a-main">
+    <div class="a-page-head"><h1>⚙️ 4人及6人赛事系统设置</h1></div>
+
+    <div class="a-card">
+      <h2>机器人自动参赛</h2>
+      <% [['4p','4人'],['6p','6人']].forEach(function(m){ %>
+      <div class="ms-row">
+        <div class="ms-title"><%= m[1] %>赛事</div>
+        <% [['random','随机参赛'],['private','亲友开房赛事']].forEach(function(t){ var k = m[0] + '_' + t[0], on = settings[k]; %>
+        <button type="button" class="ms-btn" data-group="bot" data-on="已开启" data-off="未开启" data-key="<%= k %>" aria-pressed="<%= on ? 'true' : 'false' %>">
+          <span class="ms-name"><%= m[1] + t[1] %></span><span class="ms-state"><%= on ? '已开启' : '未开启' %></span>
+        </button>
+        <% }); %>
+      </div>
+      <% }); %>
+      <div class="ms-msg" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="a-card">
+      <h2>是否进贡</h2>
+      <% [['4p','4人'],['6p','6人']].forEach(function(m){ %>
+      <div class="ms-row">
+        <div class="ms-title"><%= m[1] %>赛事</div>
+        <% [['random','随机参赛'],['private','亲友开房赛事']].forEach(function(t){ var k = m[0] + '_' + t[0], on = tribute[k]; %>
+        <button type="button" class="ms-btn" data-group="tribute" data-on="进贡" data-off="不进贡" data-key="<%= k %>" aria-pressed="<%= on ? 'true' : 'false' %>">
+          <span class="ms-name"><%= m[1] + t[1] %></span><span class="ms-state"><%= on ? '进贡' : '不进贡' %></span>
+        </button>
+        <% }); %>
+      </div>
+      <% }); %>
+      <div class="ms-msg" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="a-card">
+      <h2>说明：机器人自动参赛</h2>
+      <ul class="ms-help">
+        <li>点一下开启，再点一下关闭，四项可以分别选择，立即生效。</li>
+        <li>开启后：房间里有真实玩家等候，<%= fillSeconds %> 秒内没有新的真实玩家加入，机器人自动补满空位并发牌。</li>
+        <li>机器人只是临时补位：真实玩家随时可以顶替机器人，比赛进行中也可以。随机参赛自动顶替，亲友房凭房间号进入顶替。</li>
+        <li>未开启的赛事，机器人不会主动参加。关闭开关不影响已经开打的牌桌。</li>
+        <li>真实玩家中途掉线时的系统托管代打与这里的开关无关，始终有效。</li>
+      </ul>
+    </div>
+
+    <div class="a-card">
+      <h2>说明：是否进贡</h2>
+      <ul class="ms-help">
+        <li>点一下在「进贡」和「不进贡」之间切换，四项可以分别选择，默认都是进贡。</li>
+        <li>进贡：按正常规则进贡、还供。</li>
+        <li>不进贡：不进贡也不还供，首局随机先出，之后每局由上一局头游先出。</li>
+        <li>改动从下一局开始生效，正在进行的一局不受影响。</li>
+        <li>与计分系统「网上掼蛋赛事控制台」里的「是否进贡」是同一份设置，在任何一处修改，另一处刷新后都会同步。</li>
+      </ul>
+    </div>
+  </main>
+</div>
+<script>
+document.querySelectorAll('.ms-btn').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    var on = btn.getAttribute('aria-pressed') !== 'true', group = btn.dataset.group, msg = btn.closest('.a-card').querySelector('.ms-msg');
+    btn.disabled = true; msg.textContent = '保存中…'; msg.style.color = '';
+    fetch('/admin/match-settings', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ group: group, key: btn.dataset.key, on: on }) })
+      .then(function(r){ if (r.redirected) { location.href = '/admin/login'; throw new Error('请重新登录'); } return r.json(); })
+      .then(function(d){
+        if (!d.ok) throw new Error(d.error || '保存失败，请重试');
+        document.querySelectorAll('.ms-btn[data-group="' + group + '"]').forEach(function(b){
+          var v = !!d.settings[b.dataset.key];
+          b.setAttribute('aria-pressed', v ? 'true' : 'false');
+          b.querySelector('.ms-state').textContent = v ? b.dataset.on : b.dataset.off;
+        });
+        var name = btn.querySelector('.ms-name').textContent;
+        msg.style.color = '#1E8449'; msg.textContent = '✅ ' + name + (group === 'tribute' ? (on ? ' 已设为进贡' : ' 已设为不进贡') : (on ? ' 已开启' : ' 已关闭'));
+      })
+      .catch(function(e){ msg.style.color = '#C0392B'; msg.textContent = '❌ ' + (e.message || '保存失败，请重试'); })
+      .then(function(){ btn.disabled = false; });
+  });
+});
+</script>
+</body>
+</html>

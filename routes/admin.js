@@ -1,5 +1,7 @@
 const express = require('express');
 const router = express.Router();
+const botFill = require('../socket/botFill');
+const tribute = require('../utils/tribute');
 const bcrypt = require('bcryptjs');
 const ExcelJS = require('exceljs');
 const QRCode = require('qrcode');
@@ -511,6 +513,30 @@ router.get('/tournaments-online', requireAuth, (req, res) => {
     success: req.flash('success'),
     error: req.flash('error')
   });
+});
+
+/* 4人及6人赛事系统设置：机器人自动补位（socket/botFill.js）与是否进贡（utils/tribute.js），各四个开关 */
+router.get('/match-settings', requireAuth, async (req, res) => {
+  res.render('admin/match-settings', {
+    user: req.session.user,
+    activePage: 'match-settings',
+    settings: await botFill.getSettings(),
+    tribute: await tribute.getSettings(),
+    fillSeconds: botFill.FILL_SECONDS
+  });
+});
+
+router.post('/match-settings', requireAuth, async (req, res) => {
+  try {
+    const { group, key, on } = req.body || {};
+    const store = group === 'tribute' ? tribute : group === 'bot' ? botFill : null;
+    if (!store || !store.KEYS.includes(key) || typeof on !== 'boolean') return res.status(400).json({ ok: false, error: '参数不正确' });
+    await store.setSetting(key, on);
+    res.json({ ok: true, settings: await store.getSettings() });
+  } catch (e) {
+    console.error('[match-settings]', e.message);
+    res.status(500).json({ ok: false, error: '保存失败，请重试' });
+  }
 });
 
 router.get('/tournaments-4p', requireAuth, (req, res) => {

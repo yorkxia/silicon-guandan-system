@@ -1,0 +1,26 @@
+/* ── 机器人补位倒计时：后台开关打开时，服务端下发剩余秒数；0=结束/不补位 ── */
+var _botFillTimer = null;
+function clearBotFillTip(){
+  clearInterval(_botFillTimer); _botFillTimer = null;
+  var el = document.getElementById('bot-fill-tip'); if (el) el.remove();
+}
+socket.on('bot:fill_timer', function(d){
+  clearBotFillTip();
+  var secs = d && d.seconds; if (!secs) return;
+  var end = Date.now() + secs * 1000;
+  var el = document.createElement('div');
+  el.id = 'bot-fill-tip';
+  el.style.cssText = 'position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:9000;pointer-events:none;' +
+    'padding:9px 18px;border-radius:20px;background:rgba(0,0,0,.78);border:1px solid rgba(255,216,107,.55);color:#FFD86b;font-size:.82rem;font-weight:700;white-space:nowrap;';
+  document.body.appendChild(el);
+  function draw(){
+    var left = Math.ceil((end - Date.now()) / 1000);
+    el.textContent = left > 0 ? '🤖 ' + left + ' 秒内没有新玩家加入，机器人补位开赛' : '🤖 机器人正在入座…';
+    if (left < -15) clearBotFillTip();
+  }
+  draw(); _botFillTimer = setInterval(draw, 500);
+});
+socket.on('game:starting', clearBotFillTip);
+socket.on('game:hand', clearBotFillTip);
+socket.on('room:closed', clearBotFillTip);
+

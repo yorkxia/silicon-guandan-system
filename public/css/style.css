@@ -495,6 +495,7 @@ footer.pub-footer a { color: var(--gold); text-decoration: none; }
   font-size: 0.87rem; transition: all 0.18s;
 }
 .a-link:hover, .a-link.active { background: rgba(212,172,13,0.14); color: var(--gold); }
+.a-link-sub { padding-left: 40px; font-size: 0.82rem; }
 .a-link .li { width: 18px; text-align: center; flex-shrink: 0; }
 .a-sidebar-foot {
   padding: 14px 18px; border-top: 1px solid rgba(212,172,13,0.3);
