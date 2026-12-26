@@ -443,9 +443,7 @@
     #combo-bar .cb-pill:active { transform: scale(.94); }
     #combo-bar .cb-lock  { background: linear-gradient(#ff7a7a, #D32029); }  /* 红=锁牌 */
     #combo-bar .cb-reset { background: linear-gradient(#ffd657, #F2B705); color: #6a4e00; }  /* 黄=重置 */
-    #combo-bar .cb-flush { background: linear-gradient(#c99bff, #7B3FE4); }  /* 紫=同花顺(智能凑牌) */
     <%- include('partials/tidy-hand-css') %>
-    #combo-bar .cb-straight { background: linear-gradient(#ffc061, #E67E22); }  /* 橙=顺子(智能凑牌·可换头尾) */
 
     /* 发消息药丸（底栏最右）*/
     #chat-fab {
@@ -1295,8 +1293,6 @@
 <div id="combo-bar">
   <button type="button" class="cb-pill cb-lock"  onclick="comboTapBall(this, lockCombo)">锁牌</button>
   <button type="button" class="cb-pill cb-reset" onclick="comboTapBall(this, resetCombos)">重置</button>
-  <button type="button" class="cb-pill cb-flush" onclick="comboTapBall(this, withoutTidy(findFlushStraight))">同花顺</button>
-  <button type="button" class="cb-pill cb-straight" onclick="comboTapBall(this, withoutTidy(findStraight))">顺子</button>
   <button type="button" class="cb-pill cb-tidy" id="cb-tidy-btn" onclick="comboTapBall(this, tidyHand)">一键理牌</button>
   <button type="button" id="chat-fab" onclick="toggleChatPanel()">···</button>
 </div>
