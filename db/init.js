@@ -605,6 +605,18 @@ async function initDB() {
       ON CONFLICT (skey) DO NOTHING
     `);
   } catch (e) { console.error('[init] 机器人设置 DDL 跳过：', e && (e.message || e)); }
+
+  // ── 机器人复盘训练：匿名牌谱（不含玩家ID/昵称/房间号，只留最近 3000 局，见 utils/botRecord.js）──
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS gd_bot_rounds (
+        id         SERIAL PRIMARY KEY,
+        game_mode  VARCHAR(4) NOT NULL,
+        record     JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  } catch (e) { console.error('[init] 机器人牌谱 DDL 跳过：', e && (e.message || e)); }
   await query(`
     CREATE TABLE IF NOT EXISTS gd_support_messages (
       id          SERIAL PRIMARY KEY,

@@ -108,7 +108,7 @@ function makeBot(gid, mode) {
     roomCode: null, myPlayerId: null, mySeat: null, myTeam: null,
     gameMode: mode, levelCard: 0, hand: [], seats: [],
     turnSeat: null, lastPlay: null, finishOrder: [], handCounts: {}, finished: false,
-    actTimer: null
+    actTimer: null, roundNo: null, playLog: [], lastKey: null, passCount: 0
   };
 
   const sock = ioClient(url, {
@@ -153,6 +153,9 @@ function makeBot(gid, mode) {
     st.roomCode   = d.roomCode || st.roomCode;
     st.seats      = (d.players || []).map(p => ({ seat: p.seat, team: p.team, playerId: p.playerId }));
     st.finished   = false;
+    st.levels     = [d.levelTeam1, d.levelTeam2]; st.bankerTeam = d.bankerTeam;
+    const roundNo = st.roomCode + '#' + d.roundNumber;
+    if (st.roundNo !== roundNo) { st.roundNo = roundNo; st.playLog = []; st.lastKey = null; }   // 新一局：重新记牌
     /* 不在此处出牌：等权威的 game:turn_timer 指明轮到本座位再出，避免误抢回合触发 play:invalid */
   });
   sock.on('game:hand_update', (d) => { if (d && d.hand) st.hand = d.hand; });
@@ -163,6 +166,15 @@ function makeBot(gid, mode) {
     st.finishOrder = d.finishOrder || [];
     st.handCounts  = d.handCounts || {};
     st.finished    = st.finishOrder.some(f => f.seat === st.mySeat);
+    st.passCount   = d.passCount || 0;
+    /* 记牌：只记桌面公开打出的牌，重复广播按「座位+牌」去重 */
+    const lp = st.lastPlay && st.lastPlay.cards ? st.lastPlay : null;
+    const key = lp ? lp.seat + '|' + lp.cards.join('') : null;
+    if (lp && key !== st.lastKey) {
+      const pt = (st.gameMode === '6p' ? detectType6p : detectType)(lp.cards, st.levelCard);
+      st.playLog.push({ seat: lp.seat, cards: lp.cards.slice(), lead: st.lastKey === null, type: pt && pt.type });
+    }
+    st.lastKey = key;
     /* 仅更新状态，出牌统一由 game:turn_timer 触发 */
   });
   /* 唯一权威出牌触发点：服务器为某座位起回合计时(每回合都发) */
@@ -211,7 +223,9 @@ function makeBot(gid, mode) {
     const synth = {
       gameMode: st.gameMode, levelCard: st.levelCard,
       hands: synthHands, seats: st.seats,
-      finishOrder: st.finishOrder, lastPlay
+      finishOrder: st.finishOrder, lastPlay,
+      passCount: st.passCount, playLog: st.playLog,
+      levelTeam1: st.levels && st.levels[0], levelTeam2: st.levels && st.levels[1], bankerTeam: st.bankerTeam
     };
     const seatObj = st.seats.find(s => s.seat === st.mySeat);
     if (!seatObj) return;

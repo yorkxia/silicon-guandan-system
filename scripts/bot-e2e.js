@@ -39,13 +39,13 @@ function makeBot(scn, ns, name) {
 
   sock.on('game:hand', d => {
     bot.hand = d.hand || []; bot.mySeat = d.mySeat; bot.myPlayerId = d.myPlayerId;
-    bot.gameMode = d.gameMode; bot.levelCard = d.levelCard || 0;
+    bot.gameMode = d.gameMode; bot.levelCard = d.levelCard || 0; bot.seats = d.players || [];
     if (!bot.dealt) { bot.dealt = true; log(scn, `${name} 🃏 收到发牌 ${bot.hand.length} 张 (座${bot.mySeat})`); }
   });
   sock.on('game:hand_update', d => { bot.hand = d.hand || bot.hand; });
 
   sock.on('game:state', d => {
-    bot.turnSeat = d.turnSeat;
+    bot.gs = d; bot.turnSeat = d.turnSeat;
     bot.lastCards = d.lastPlay ? d.lastPlay.cards : null;
     if (bot.turnSeat === bot.mySeat && !bot.pendingAct && !bot.tribute && bot.hand.length) {
       bot.pendingAct = true;
@@ -91,9 +91,14 @@ function actTurn(bot, detectFn) {
   bot.pendingAct = false;
   if (bot.turnSeat !== bot.mySeat || !bot.hand.length || bot.tribute) return;
   const lastPt = bot.lastCards ? detectFn(bot.lastCards, bot.levelCard) : null;
-  const state = { gameMode: bot.gameMode, levelCard: bot.levelCard, hands: { [String(bot.myPlayerId)]: bot.hand.slice() }, lastPlay: lastPt ? { playType: lastPt } : null };
+  const gs = bot.gs || {}, hands = {};
+  for (const pid in gs.handCounts || {}) hands[pid] = new Array(gs.handCounts[pid]).fill('X');   // 别家只知道张数
+  hands[String(bot.myPlayerId)] = bot.hand.slice();
+  const state = { gameMode: bot.gameMode, levelCard: bot.levelCard, hands, seats: bot.seats, finishOrder: gs.finishOrder || [], passCount: gs.passCount || 0,
+    playLog: [], lastPlay: lastPt ? { seat: gs.lastPlay && gs.lastPlay.seat, cards: bot.lastCards, playType: lastPt } : null };
+  const me = bot.seats.find(x => x.seat === bot.mySeat);
   let play = null;
-  try { play = pickBotPlay(state, { playerId: bot.myPlayerId }); } catch (e) { }
+  try { play = pickBotPlay(state, me); } catch (e) { }
   if (play && play.length) bot.sock.emit('play:cards', { token: bot.token, roomCode: bot.roomCode, cards: play });
   else if (bot.lastCards) bot.sock.emit('play:pass', { token: bot.token, roomCode: bot.roomCode });
   else bot.sock.emit('play:cards', { token: bot.token, roomCode: bot.roomCode, cards: [bot.hand[bot.hand.length - 1]] }); // 先出方兜底出一张

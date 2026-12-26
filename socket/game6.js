@@ -6,6 +6,7 @@ const {
   detectType6p, canBeat6p, settle6p, computeTribute6p
 } = require('../utils/cardTypes');
 const { pickBotPlay, pickReturnCard } = require('../utils/bot');
+const { saveRound } = require('../utils/botRecord');
 const { buildTributeJson } = require('../utils/tribute');
 const gameStates = require('./gameState6');
 
@@ -301,6 +302,7 @@ function broadcastState(io, state) {
     finishOrder:  state.finishOrder,
     connected,
     turnDeadline: state.turnDeadline || 0,
+    passCount:    state.passCount || 0,
     seatPlays:    state.seatPlays || {},     // 各座位最近一手（贴座位显示）
     seatOwners                                // 各座位当前归属(座位被顶替后立即刷新昵称用)
   });
@@ -317,7 +319,8 @@ async function persistState(state) {
         leadSeat:    state.leadSeat,
         lastPlay:    state.lastPlay,
         passCount:   state.passCount,
-        finishOrder: state.finishOrder
+        finishOrder: state.finishOrder,
+        playLog:     state.playLog      // 服务重启后机器人仍能接着记牌
       }),
       state.roundId
     ]
@@ -345,6 +348,7 @@ async function rebuildState(roomCode, seat, round) {
   if (ts.lastPlay)    state.lastPlay    = ts.lastPlay;
   if (ts.passCount)   state.passCount   = ts.passCount;
   if (ts.finishOrder) state.finishOrder = ts.finishOrder;
+  if (Array.isArray(ts.playLog)) state.playLog = ts.playLog;
   return state;
 }
 
@@ -413,6 +417,7 @@ async function finishRound6p(io, state) {
 /* ─── 公共写库逻辑 ──────────────────────────────── */
 async function _writeRoundResult(io, state, result, is6p, new1 = 0, new2 = 0, tributeJson = null) {
   clearTurnTimer(state);
+  saveRound(state, result);   // 匿名牌谱(供机器人复盘训练)；内部吞掉一切异常，不影响结算
   await query(`
     UPDATE gdo6_rounds
     SET finish_order=$1, winner_team=$2, result_type=$3,
@@ -621,7 +626,7 @@ function _maxGiveCard(hand, wild, level) {
 
 /* 机器人还贡：委托 utils/bot.js 的 pickReturnCard(优先还"孤立单张"，不拆己方已成型的对子/三张) */
 function _botReturnCard(hand, state) {
-  return pickReturnCard(hand, state.levelCard);
+  return pickReturnCard(hand, state.levelCard, state.gameMode === '6p');
 }
 
 /* 私发某玩家最新手牌（仅当其 socket 在线）*/
@@ -901,13 +906,14 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
     return { error: `出牌需要压过：${state.lastPlay.playType.label}` };
 
   state.hands[String(playerId)] = newHand;
+  const isLead = !state.lastPlay;   // 本墩首发(领出)，供记牌/主攻判断
   state.lastPlay  = { seat: mySeat.seat, name: mySeat.name, cards, playType };
   state.leadSeat  = mySeat.seat;
   state.passCount = 0;
   state.firstMove = false;
   state.seatPlays[mySeat.seat] = { cards: cards.slice(), label: playType.label };  // 该家出牌贴座位
   state.seatLastType[mySeat.seat] = playType.type;   // 记录最近出牌类型(不随本墩结束清空)，供辅助手喂牌参考
-  state.playLog.push({ seat: mySeat.seat, cards: cards.slice() });   // 完整出牌历史，供记牌器/残局判定使用
+  state.playLog.push({ seat: mySeat.seat, cards: cards.slice(), lead: isLead, type: playType.type, bot: isAuto });   // 完整出牌历史，供记牌器/残局判定使用
 
   /* 出牌方位置提示"出"（跟随出牌方）*/
   io.to(state.roomCode).emit('player:played', { seat: mySeat.seat, name: mySeat.name });
@@ -1145,7 +1151,7 @@ module.exports = function(io, socket) {
         roundNumber: round.round_number,
         levelTeam1: state.levelTeam1,
         levelTeam2: state.levelTeam2,
-        levelCard:  state.levelCard,
+        levelCard:  state.levelCard, bankerTeam: state.bankerTeam,
         winsTeam1, winsTeam2,
         aFail1, aFail2,
         players
