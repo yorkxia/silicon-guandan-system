@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/css/style.css">
   <%- include('partials/pwa-head') %>
   <script>
+<%- include('partials/safe-top') %>
   /* ── 全端满屏兜底：按真实视口(innerWidth/innerHeight)注入 --app-w/--app-h，
      不依赖 dvh/dvw 支持 → 微信/华为/OPPO/小米/安卓/苹果一致铺满整屏；
      输入框聚焦(键盘弹出)时不重算，避免牌桌被压缩 ── */
@@ -27,6 +28,7 @@
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
       root.style.setProperty('--app-w', window.innerWidth  + 'px');
       root.style.setProperty('--app-h', window.innerHeight + 'px');
+      gdMeasureSafeTop();
       root.classList.toggle('gd-portrait', window.innerHeight > window.innerWidth);
     }
     fit();
@@ -94,10 +96,10 @@
     html.gd-portrait body {
       overflow: hidden;
       position: fixed; top: 0; left: 0;
-      width: var(--app-h, 100dvh);    /* 旋转后：宽=屏高（长边），--app-h 为真实视口高 */
+      width: calc(var(--app-h, 100dvh) - var(--gd-sx, 0px));    /* 让开状态栏，见 safe-top； 旋转后：宽=屏高（长边），--app-h 为真实视口高 */
       height: var(--app-w, 100dvw);   /* 旋转后：高=屏宽（短边），--app-w 为真实视口宽 */
       transform-origin: top left;
-      transform: translateX(var(--app-w, 100dvw)) rotate(90deg);   /* 真满屏，不依赖 dvw 支持 */
+      transform: translate(var(--app-w, 100dvw), var(--gd-sx, 0px)) rotate(90deg);   /* 真满屏，不依赖 dvw 支持 */
     }
 
     /* ═══════════════ 顶部状态栏 ═══════════════ */
@@ -591,7 +593,7 @@
     }
     .hand-col .hand-card.stacked { margin-top: -47px; }                /* 67-47=20px 露出角标 */
     body.mode-6p .hand-col .hand-card.stacked { margin-top: var(--st6, -39px); }   /* 55-39=16px 露出角标；太高时由 fitHand6p 收紧 */
-    body.mode-6p .hand-col { margin-left: 2.25px; }
+    body.mode-6p .hand-col { margin-left: var(--cg6, 2.25px); }   /* 列太多放不下时由 fitHand6p 收紧 */
     #hand-scroll { align-items: flex-end; justify-content: center; }
     #hand-scroll-6p { align-items: flex-end; justify-content: center; }
 
@@ -1967,12 +1969,13 @@ function showSeatBubble(seat, text, bg){
   if (!el) return;
   var r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return;
+  var at = gdToLocal(r.left + r.width/2, r.top + r.height/2);   // 竖屏旋转换算，否则气泡会飘到别处
   var b = document.createElement('div');
   b.textContent = text;
   b.style.cssText = 'position:fixed;z-index:80;padding:3px 16px;border-radius:16px;' +
     'font-size:17px;font-weight:900;letter-spacing:2px;color:#fff;background:' + bg + ';' +
     'box-shadow:0 3px 12px rgba(0,0,0,.45);pointer-events:none;white-space:nowrap;' +
-    'left:' + (r.left + r.width/2) + 'px;top:' + (r.top + r.height/2) + 'px;' +
+    'left:' + at.x + 'px;top:' + at.y + 'px;' +
     'transform:translate(-50%,-50%) scale(.5);opacity:0;transition:transform .18s,opacity .18s;';
   document.body.appendChild(b);
   requestAnimationFrame(function(){ b.style.opacity = '1'; b.style.transform = 'translate(-50%,-50%) scale(1)'; });
@@ -1995,7 +1998,7 @@ function clearSeatPlays(){
 function gdPortrait(){ return document.documentElement.classList.contains('gd-portrait'); }
 function gdToLocal(vx, vy){
   if (!gdPortrait()) return { x: vx, y: vy };
-  return { x: vy, y: window.innerWidth - vx };
+  return { x: vy - GD_SX, y: window.innerWidth - vx };      // 牌桌从状态栏之后开始(GD_SX)
 }
 /* 关键区域：手牌/操作按钮/顶部比分栏——浮层裁剪后若仍压到这些区域，只降半透明，绝不能移走或盖住它们。
    注意：六人模式下 #my-hand-area 实际 display:none(六人真正的手牌容器是 #my-hand-6p)，
@@ -2021,7 +2024,7 @@ function gdSafePlace(el, vx, vy, parent, vAnchor){
   var w = el.offsetWidth, h = el.offsetHeight;
   el.style.visibility = prevVis;
   var pos = gdToLocal(vx, vy);
-  var boundW = gdPortrait() ? window.innerHeight : window.innerWidth;
+  var boundW = gdPortrait() ? window.innerHeight - GD_SX : window.innerWidth;
   var boundH = gdPortrait() ? window.innerWidth  : window.innerHeight;
   var margin = 6, halfW = w / 2;
   var minX = margin + halfW, maxX = boundW - margin - halfW;
@@ -2054,14 +2057,15 @@ function gdPositionAboveHand(el, gap){
   if (gdPortrait() && hr && hr.height) {
     /* 竖握时整桌旋转 90°：先按本地坐标算"手牌上方居中"，再换回屏幕坐标交给 gdSafePlace */
     vx = window.innerWidth - (gdLocalRect(hand).t - (gap || 10));
-    vy = window.innerHeight / 2;
+    vy = (window.innerHeight + GD_SX) / 2;
   }
   gdSafePlace(el, vx, vy, document.body, 'bottom');
 }
 function renderSeatPlays(sp){
   sp = sp || {};
+  _seatPlaysLast = sp;              // 屏幕尺寸/状态栏变化后按新位置重摆用，见 turn-row
   var total = (GAME_MODE === '6p') ? 6 : 4;
-  var cx = window.innerWidth/2, cy = window.innerHeight/2;
+  var cx = window.innerWidth/2, cy = (window.innerHeight + (gdPortrait() ? GD_SX : 0))/2;
   for (var seat = 1; seat <= total; seat++){
     var el = document.getElementById('seat-play-'+seat);
     var play = sp[seat];
@@ -3405,8 +3409,8 @@ function cardEmoji(code) {
 var HEX_POS = [
   null,                        // placeholder index 0
   { left:'50%', top:'99%' },   // seat 1 = bottom-center (me)：底边贴近牌桌底部（配合 translate -100% 下移）
-  { left:'94%', top:'80%' },   // seat 2 = bottom-right
-  { left:'94%', top:'17%' },   // seat 3 = top-right
+  { left:'min(94%, calc(100% - 40px))', top:'80%' },   // seat 2 = bottom-right
+  { left:'min(94%, calc(100% - 40px))', top:'17%' },   // seat 3 = top-right
   { left:'50%', top:'3%'  },   // seat 4 = top-center
   { left:'6%',  top:'17%' },   // seat 5 = top-left
   { left:'6%',  top:'80%' },   // seat 6 = bottom-left
@@ -3446,7 +3450,7 @@ function init6pBoard(d) {
     } else if (displayIdx === 5 || displayIdx === 6) {   // 左上/左下：再向左平移半个方框宽度(.h-pbox 55px 的一半≈28px)让出中心区域
       el.classList.remove('h-top-slot');
       el.classList.remove('h-me-anchor');
-      el.style.left       = 'calc(20px - 28px + env(safe-area-inset-left, 0px))';
+      el.style.left       = 'max(4px, calc(20px - 28px + env(safe-area-inset-left, 0px)))';
       el.style.top        = pos.top;
       el.style.transform  = 'translate(0, -50%)';
     } else {

@@ -209,6 +209,13 @@ function withoutTidy(fn){ return function(){ if (tidyOn()) untidyHand(); fn(); }
 function fitHand6p(){
   var sc = document.getElementById('hand-scroll-6p'), bar = document.getElementById('combo-bar'); if (!sc || !bar) return;
   sc.style.setProperty('--st6', '-39px');
+  sc.style.setProperty('--cg6', '2.25px');
+  var cols = sc.children, n = cols.length;               // 牌桌较窄而点数又多：列与列略微相叠，两头不出屏
+  if (n > 1){
+    var box = gdLocalRect(sc), cs = getComputedStyle(sc);
+    var wide = gdLocalRect(cols[n-1]).r - gdLocalRect(cols[0]).l - (Math.min(box.w, document.body.offsetWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    if (wide > 0) sc.style.setProperty('--cg6', (2.25 - Math.min(16, wide / (n - 1))).toFixed(2) + 'px');
+  }
   var max = 0; sc.querySelectorAll('.hand-col').forEach(function(c){ max = Math.max(max, c.children.length); });
   var last = sc.querySelector('.hand-col .hand-card:last-child'); if (!last || max < 2) return;
   var b = gdLocalRect(bar); if (!b.h) return;

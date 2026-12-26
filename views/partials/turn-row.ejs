@@ -16,7 +16,7 @@ function gdLocalRect(el){
   var r = el.getBoundingClientRect();
   if (!gdPortrait()) return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
   var W = window.innerWidth;
-  return { l: r.top, t: W - r.right, r: r.bottom, b: W - r.left, w: r.height, h: r.width };
+  return { l: r.top - GD_SX, t: W - r.right, r: r.bottom - GD_SX, b: W - r.left, w: r.height, h: r.width };
 }
 function positionTurnRow(row){
   var hand = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'my-hand-area');
@@ -25,7 +25,7 @@ function positionTurnRow(row){
   var top = Math.round(h.t - 6) + 'px';
   if (row.style.top !== top) row.style.top = top;
   /* 左右玩家刚出的牌若伸到按钮底下(小屏+5 张以上) → 整副往外让开，保证要压的牌看得全 */
-  var a = gdLocalRect(row), W = gdPortrait() ? window.innerHeight : window.innerWidth;
+  var a = gdLocalRect(row), W = gdPortrait() ? window.innerHeight - GD_SX : window.innerWidth;
   document.querySelectorAll('.seat-play').forEach(function(el){
     if (el.style.display === 'none') return;
     el.style.transform = '';
@@ -37,6 +37,20 @@ function positionTurnRow(row){
     if (k < 1) el.style.transform = 'translate(-50%,-50%) scale(' + k.toFixed(3) + ')';
   });
 }
+
+/* 屏幕尺寸、方向或状态栏高度变了 → 桌上已出的牌按新位置重摆(已收走的不再出现)，手牌重新适配 */
+var _seatPlaysLast = null, _replaceT = null;
+function replaceSeatPlays(){
+  var on = [];
+  document.querySelectorAll('.seat-play').forEach(function(el){ if (el.style.display !== 'none') on.push(el.id); });
+  if (on.length && _seatPlaysLast){
+    renderSeatPlays(_seatPlaysLast);
+    document.querySelectorAll('.seat-play').forEach(function(el){ if (on.indexOf(el.id) < 0) el.style.display = 'none'; });
+  }
+  if (GAME_MODE === '6p') fitHand6p();
+  syncTurnRow();
+}
+window.addEventListener('resize', function(){ clearTimeout(_replaceT); _replaceT = setTimeout(replaceSeatPlays, 160); });
 
 /* 系统提示条的离手牌距离：按钮行出现时放到按钮上方，不盖住按钮 */
 function toastGap(){
@@ -56,7 +70,7 @@ function ensureTimerEl(){
 function placeSeatClock(el, seat){
   var panel = seatPanelEl(seat); if (!panel) return false;
   var p = gdLocalRect(panel); if (!p.w || !p.h) return false;
-  var W = gdPortrait() ? window.innerHeight : window.innerWidth;
+  var W = gdPortrait() ? window.innerHeight - GD_SX : window.innerWidth;
   var H = gdPortrait() ? window.innerWidth  : window.innerHeight;
   var px = (p.l + p.r) / 2, py = (p.t + p.b) / 2, R = 20, gap = 8, x, y;
   if (Math.abs(px - W / 2) < W * 0.12) { x = px; y = py < H / 2 ? p.b + gap + R : p.t - gap - R; }   // 上/下方玩家

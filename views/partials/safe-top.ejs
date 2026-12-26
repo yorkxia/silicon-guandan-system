@@ -1,0 +1,23 @@
+  /* ── 竖握时整桌旋转 90°，牌桌的"左边"就是手机顶部的状态栏/灵动岛 ──
+     装到桌面后页面会铺到状态栏底下；iOS 26 起系统还会把那一带的内容打上模糊，并向下多延伸约 36px，
+     左侧玩家、比分、第一张牌都会被糊住。所以竖握时整张牌桌从这一带之后开始。
+     GD_SX = 要让出的高度(屏幕坐标的竖直方向)；横握、普通浏览器标签页、没有刘海的手机都是 0，与原来完全一致 */
+  var GD_SX = 0;
+  function gdMeasureSafeTop(){
+    var root = document.documentElement, p = document.getElementById('gd-safe-probe');
+    if (!p){
+      p = document.createElement('i'); p.id = 'gd-safe-probe';
+      p.style.cssText = 'position:absolute;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:env(safe-area-inset-top,0px);';
+      root.appendChild(p);
+    }
+    var top = window.innerHeight > window.innerWidth ? (p.offsetHeight || 0) : 0;
+    var ios = window.navigator.standalone === true;              // 只有 iOS 装到桌面后才有这个值
+    GD_SX = top > 0 ? Math.min(top + (ios ? 36 : 0), 120) : 0;
+    root.style.setProperty('--gd-sx', GD_SX + 'px');
+    return GD_SX;
+  }
+  /* 有的 iPhone 打开页面后才报出状态栏高度，而且不发任何通知 → 定时核对，变了就按"尺寸变化"整体重排 */
+  setInterval(function(){
+    var old = GD_SX;
+    if (gdMeasureSafeTop() !== old) window.dispatchEvent(new Event('resize'));
+  }, 500);
