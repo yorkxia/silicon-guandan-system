@@ -76,6 +76,16 @@
     .side-win b { font-size: .82rem; }
     .side-row.red  { color: #FF3030; }  .side-row.red  .side-lv { color: #FF3030; }
     .side-row.blue { color: #2D7FFF; }  .side-row.blue .side-lv { color: #2D7FFF; }
+    /* 台上(坐庄方，本局打它的级牌)：整行发亮 + "台上"标记；台下：调暗但仍看得清 */
+    .side-row { border: 1px solid transparent; border-radius: 6px; padding: 0 5px; }
+    .side-tag { visibility: hidden; font-size: .58rem; font-weight: 900; line-height: 1; padding: 2px 4px; border-radius: 4px; background: #FFE066; color: #5A3A00; }
+    .side-row.on  { border-color: #FFE066; box-shadow: 0 0 9px rgba(255,224,102,.85); }
+    .side-row.on .side-tag { visibility: visible; }
+    .side-row.on, .side-row.on .side-lv { color: #fff; }
+    .side-row.on.red  { background: #E01F1F; }
+    .side-row.on.blue { background: #1F6BFF; }
+    .side-row.off.red,  .side-row.off.red  .side-lv { color: #F08C8C; }
+    .side-row.off.blue, .side-row.off.blue .side-lv { color: #86B2F5; }
     .tb-spacer { flex: 1; }
     .room-box  { font-size: .62rem; color: rgba(255,255,255,.5); letter-spacing: 1px; white-space: nowrap; }
     .room-code-sm { font-size: .82rem; font-weight: 900; color: #FFE066; letter-spacing: 2px; }
@@ -1164,10 +1174,12 @@
     <div class="side-row" id="side-my">
       <span class="side-lbl">我方</span><span class="side-lv" id="my-side-lv">2</span>
       <span class="side-win">胜局 <b id="my-side-win">0</b></span>
+      <span class="side-tag">台上</span>
     </div>
     <div class="side-row" id="side-op">
       <span class="side-lbl">对方</span><span class="side-lv" id="op-side-lv">2</span>
       <span class="side-win">胜局 <b id="op-side-win">0</b></span>
+      <span class="side-tag">台上</span>
     </div>
   </div>
   <!-- 对家：置于顶栏中央，与我方/房间号同一水平线 -->
@@ -1358,6 +1370,7 @@ var myPlayerId = 0;
 var levelTeam1 = 2;        // 甲队级数
 var levelTeam2 = 2;        // 乙队级数
 var levelCard  = 0;        // 当前级牌(坐庄方级数)，用于级牌>A提升 + 排序
+var bankerTeam = 0;        // 台上(坐庄)队 1/2；0=还没开局
 var winsTeam1  = 0;        // 甲队胜局
 var winsTeam2  = 0;        // 乙队胜局
 var aFail1     = 0;        // 甲队在A级已失败次数(0~2；满3清零并退回2级)
@@ -1420,6 +1433,7 @@ socket.on('game:waiting', function(d){
   GAME_MODE    = d.mode || '4p';
   levelTeam1   = d.levelTeam1 || 2;
   levelTeam2   = d.levelTeam2 || 2;
+  bankerTeam   = 0;                          // 等候中：还没定谁在台上
   updateCurrentLevel();
   _lockedSeat = null; _lockedByMe = false;   // 新进/重连一个等候室：清掉上一个房间可能残留的选座状态
 
@@ -1698,6 +1712,7 @@ socket.on('game:hand', function(d){
   try { gdLS.set('gd-active-room-' + GAME_MODE, ROOM_CODE); } catch(e){}   // 记住在玩房间→入口页可随时返回
   levelTeam1 = d.levelTeam1 || 2;
   levelTeam2 = d.levelTeam2 || 2;
+  bankerTeam = d.bankerTeam || 0;
   levelCard  = d.levelCard || 0;                           // 当前级牌(坐庄方级数)
   winsTeam1  = d.winsTeam1 || 0;
   winsTeam2  = d.winsTeam2 || 0;
@@ -2081,6 +2096,7 @@ socket.on('round:result', function(d){
   /* 更新级牌 + 胜局，刷新左上面板 */
   if (typeof d.newLv1 !== 'undefined') levelTeam1 = d.newLv1;
   if (typeof d.newLv2 !== 'undefined') levelTeam2 = d.newLv2;
+  if (d.winnerTeam) bankerTeam = d.winnerTeam;   // 胜方下一局上台(与服务端 banker_team 一致)
   if (typeof d.winsTeam1 !== 'undefined') winsTeam1 = d.winsTeam1;   // 胜局=过A盘胜(服务端权威)
   if (typeof d.winsTeam2 !== 'undefined') winsTeam2 = d.winsTeam2;
   if (typeof d.aFail1 !== 'undefined') aFail1 = d.aFail1;
@@ -2311,8 +2327,7 @@ function getCurrentLevel(){
   var lv = (myTeam === 2) ? levelTeam2 : levelTeam1;
   return lv || 2;
 }
-/* 顶栏：坐庄队(级牌高者，平则甲队)在左·鲜亮；对方在右·暗淡 */
-/* 左上：我方/对方 级牌 + 胜局（我方=本队色，对方=对手色）*/
+/* 左上：我方/对方 级牌 + 胜局（我方=本队色，对方=对手色）；台上(坐庄)一方整行发亮 */
 function updateCurrentLevel(){
   var myLv  = (myTeam === 2) ? levelTeam2 : levelTeam1;
   var opLv  = (myTeam === 2) ? levelTeam1 : levelTeam2;
@@ -2324,8 +2339,8 @@ function updateCurrentLevel(){
   var opColor = (myTeam === 1) ? 'blue' : 'red';
   var myRow = document.getElementById('side-my');
   var opRow = document.getElementById('side-op');
-  if (myRow) myRow.className = 'side-row ' + myColor;
-  if (opRow) opRow.className = 'side-row ' + opColor;
+  if (myRow) myRow.className = 'side-row ' + myColor + (bankerTeam ? (bankerTeam === myTeam ? ' on' : ' off') : '');
+  if (opRow) opRow.className = 'side-row ' + opColor + (bankerTeam ? (bankerTeam === myTeam ? ' off' : ' on') : '');
   var e;
   e = document.getElementById('my-side-lv');  if (e) e.innerHTML = lvBadgeHtml(myLv, myFail);
   e = document.getElementById('op-side-lv');  if (e) e.innerHTML = lvBadgeHtml(opLv, opFail);

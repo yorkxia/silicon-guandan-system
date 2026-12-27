@@ -152,10 +152,13 @@ async function dealClaimed(io, roomCode, state) {
   );
   const roundId = rows[0].id;
 
-  /* 坐庄：首局随机产生，之后 = 上局胜方(settle 时已写入 banker_team) */
+  /* 首局翻牌定首抓（PDF 2.1）：用 CSPRNG 随机抽一名玩家先出 */
+  const starter = newRound === 1 ? sortedSeats[require('crypto').randomInt(sortedSeats.length)] : null;
+
+  /* 坐庄(台上)：首局 = 先出牌的那一方，之后 = 上局胜方(settle 时已写入 banker_team) */
   let bankerTeam = state.room.banker_team;
-  if (!bankerTeam) {
-    bankerTeam = Math.random() < 0.5 ? 1 : 2;
+  if (starter || !bankerTeam) {
+    bankerTeam = (starter || sortedSeats[0]).team;
     await query(`UPDATE gdo6_rooms SET banker_team=$1 WHERE room_code=$2`, [bankerTeam, roomCode]);
   }
 
@@ -174,11 +177,7 @@ async function dealClaimed(io, roomCode, state) {
     state.room.level_team1, state.room.level_team2, '6p', bankerTeam
   );
 
-  /* 首局翻牌定首抓（PDF 2.1）：用 CSPRNG 随机抽一名玩家先出 */
-  if (newRound === 1 && gs) {
-    const startSeat = sortedSeats[require('crypto').randomInt(sortedSeats.length)].seat;
-    gs.turnSeat = startSeat; gs.leadSeat = startSeat;
-  }
+  if (starter && gs) { gs.turnSeat = starter.seat; gs.leadSeat = starter.seat; }
 
   console.log(`[掼蛋] 🃏 发牌 · ${roomCode} · 第${newRound}局 · 每人27张`);
 
