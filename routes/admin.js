@@ -783,4 +783,17 @@ async function renderJoinCard(req, res, mode) {
 router.get('/join-card-4p', requireAuth, (req, res) => renderJoinCard(req, res, '4p'));
 router.get('/join-card-6p', requireAuth, (req, res) => renderJoinCard(req, res, '6p'));
 
+// ── 「立即加入4人/6人赛事」图片页：预览 + 复制链接/下载图片发给玩家（公开页见 public.js /join/:mode）──
+router.get(['/join-banner-4p', '/join-banner-6p'], requireAuth, (req, res) => {
+  const mode    = req.path.endsWith('6p') ? '6p' : '4p';
+  const label   = mode === '6p' ? '6人' : '4人';
+  const joinUrl = `${process.env.APP_BASE_URL || 'https://silicon-guandan-system.onrender.com'}/join/${mode}`;
+  res.render('admin/join-banner', {
+    user: req.session.user,
+    activePage: `join-banner-${mode}`,
+    mode, label, joinUrl,
+    shareText: `🎴 硅谷掼蛋协会 · 网上掼蛋赛事\n立即加入${label}赛事，点开链接直接参赛（免下载、免登录）：\n${joinUrl}`
+  });
+});
+
 module.exports = router;

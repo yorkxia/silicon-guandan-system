@@ -39,6 +39,11 @@
     <a href="/admin/match-settings" class="a-link a-link-sub <%= locals.activePage === 'match-settings' ? 'active' : '' %>">
       <span class="li">⚙️</span> 4人及6人赛事系统设置
     </a>
+    <% ['4','6'].forEach(function(n){ %>
+    <a href="/admin/join-banner-<%= n %>p" class="a-link a-link-sub <%= locals.activePage === 'join-banner-' + n + 'p' ? 'active' : '' %>">
+      <span class="li">🎴</span> 立即加入<%= n %>人赛事
+    </a>
+    <% }); %>
     <a href="/admin/desktop-install" class="a-link <%= locals.activePage === 'desktop-install' ? 'active' : '' %>">
       <span class="li">🖥️</span> 硅谷网上掼蛋桌面安装程序
     </a>

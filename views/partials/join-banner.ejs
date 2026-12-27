@@ -1,0 +1,38 @@
+<%# 「立即加入4人/6人赛事」图片卡：后台预览、公开页、分享图共用。参数 label('4人'|'6人')、href；尺寸全用 em，由外层字号决定大小 %>
+<style>
+  .jb { position:relative; display:flex; flex-direction:column; justify-content:center; box-sizing:border-box; width:100%;
+    padding:3.4em 3.4em 1.6em; overflow:hidden; text-decoration:none; color:#fff; border-radius:1em;
+    background:linear-gradient(160deg,#1a0505 0%,#2b0707 45%,#430a0d 100%); box-shadow:0 .8em 2.6em rgba(0,0,0,.4); -webkit-tap-highlight-color:transparent; }
+  .jb::before { content:''; position:absolute; top:0; left:0; right:0; height:.2em; background:linear-gradient(90deg,transparent,#D4AC0D,#FFE066,#D4AC0D,transparent); }
+  a.jb:active { transform:scale(.985); }
+  a.jb:focus-visible { outline:3px solid #FFE066; outline-offset:4px; }
+  .jb > div { position:relative; }
+  .jb > .jb-bg { position:absolute; left:.1em; top:.02em; font-size:9.5em; line-height:1.2; white-space:nowrap; letter-spacing:.08em; color:rgba(255,255,255,.035); pointer-events:none; }
+  .jb-top { display:flex; align-items:center; gap:1.4em; }
+  .jb-logo { width:6.2em; height:6.2em; flex-shrink:0; box-sizing:border-box; border-radius:50%; border:.2em solid #D9B23A; object-fit:cover; background:#fff; box-shadow:0 0 1.6em rgba(212,172,13,.4); }
+  .jb-name { font-size:1em; letter-spacing:.55em; color:#B98F12; white-space:nowrap; }
+  .jb-title { font-size:2.05em; font-weight:900; letter-spacing:.06em; line-height:1.35; white-space:nowrap; }
+  .jb-en { font-size:.86em; letter-spacing:.2em; color:rgba(255,255,255,.5); white-space:nowrap; }
+  .jb-line { height:1px; margin:2.4em 0; background:linear-gradient(90deg,transparent,rgba(212,172,13,.6),transparent); }
+  .jb-main { text-align:center; }
+  .jb-cta { font-size:2.6em; font-weight:900; letter-spacing:.13em; line-height:1.35; color:#FFE066; white-space:nowrap; text-shadow:0 .05em .35em rgba(212,172,13,.45); }
+  .jb-sub { margin-top:.7em; font-size:.95em; letter-spacing:.26em; color:rgba(255,255,255,.55); white-space:nowrap; }
+  .jb-suits { margin-top:1.1em; text-align:center; font-size:1.4em; letter-spacing:1.8em; text-indent:1.8em; color:rgba(255,255,255,.25); white-space:nowrap; }
+</style>
+<a class="jb" href="<%= href %>">
+  <div class="jb-bg" aria-hidden="true">♠&#xFE0E;♥&#xFE0E;♦&#xFE0E;♣&#xFE0E;♠&#xFE0E;♥&#xFE0E;♦&#xFE0E;♣&#xFE0E;</div>
+  <div class="jb-top">
+    <img class="jb-logo" src="/img/assoc-logo-sm.png" alt="">
+    <div>
+      <div class="jb-name">硅谷掼蛋协会</div>
+      <div class="jb-title">网上掼蛋赛事</div>
+      <div class="jb-en">SILICON VALLEY GUANDAN ASSOCIATION</div>
+    </div>
+  </div>
+  <div class="jb-line"></div>
+  <div class="jb-main">
+    <div class="jb-cta">🎴 立即加入<%= label %>赛事</div>
+    <div class="jb-sub">ONLINE TOURNAMENT · JOIN NOW</div>
+  </div>
+  <div class="jb-suits" aria-hidden="true">♥&#xFE0E;♦&#xFE0E;♣&#xFE0E;♠&#xFE0E;</div>
+</a>

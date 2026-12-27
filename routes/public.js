@@ -655,6 +655,13 @@ router.get('/play/6p', (req, res) => {
   res.render('play-6p', { baseUrl });
 });
 
+/* 发给玩家的「立即加入4人/6人赛事」图片页：点一下直接进入随机赛事 */
+router.get(['/join/4p', '/join/6p'], (req, res) => {
+  const mode = req.path.startsWith('/join/6p') ? '6p' : '4p';
+  const baseUrl = process.env.APP_BASE_URL || (req.protocol + '://' + req.get('host'));
+  res.render('join-banner', { baseUrl, mode, label: mode === '6p' ? '6人' : '4人' });
+});
+
 /* tournaments-online-body 的链接格式是 otBase + /tournaments-4p|6p */
 router.get('/play/tournaments-4p', (req, res) => res.redirect('/play/4p'));
 router.get('/play/tournaments-6p', (req, res) => res.redirect('/play/6p'));
