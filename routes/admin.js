@@ -787,12 +787,13 @@ router.get('/join-card-6p', requireAuth, (req, res) => renderJoinCard(req, res, 
 router.get(['/join-banner-4p', '/join-banner-6p'], requireAuth, (req, res) => {
   const mode    = req.path.endsWith('6p') ? '6p' : '4p';
   const label   = mode === '6p' ? '6人' : '4人';
-  const joinUrl = `${process.env.APP_BASE_URL || 'https://silicon-guandan-system.onrender.com'}/join/${mode}`;
+  const base    = process.env.APP_BASE_URL || 'https://silicon-guandan-system.onrender.com';
+  const joinUrl = `${base}/join/${mode}`;
   res.render('admin/join-banner', {
     user: req.session.user,
     activePage: `join-banner-${mode}`,
     mode, label, joinUrl,
-    shareText: `🎴 硅谷掼蛋协会 · 网上掼蛋赛事\n立即加入${label}赛事，点开链接直接参赛（免下载、免登录）：\n${joinUrl}`
+    imgUrl: `${base}/img/join-${mode}.jpg`
   });
 });
 

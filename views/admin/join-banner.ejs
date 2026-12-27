@@ -9,9 +9,7 @@
     .jp-card { max-width:820px; font-size:min(14.2px, 1.55vw); margin-bottom:22px; }
     .jp-acts { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
     .jp-acts .abtn { font-size:.95rem; padding:11px 20px; }
-    .jp-link { word-break:break-all; font-weight:700; }
     .jp-help { margin:14px 0 0; padding-left:20px; line-height:1.9; }
-    .jp-qr { max-width:340px; width:100%; border-radius:10px; display:block; margin-top:14px; }
     #jp-msg { min-height:1.5em; font-weight:600; color:#1E8449; }
     @media (max-width:700px) { .jp-card { font-size:1.45vw; } }
   </style>
@@ -21,23 +19,20 @@
   <%- include('../partials/admin-sidebar') %>
   <main class="a-main">
     <div class="a-page-head"><h1>🎴 立即加入<%= label %>赛事</h1></div>
-    <div class="jp-card"><%- include('../partials/join-banner', { label: label, href: '/play/' + mode + '?auto=1' }) %></div>
+    <div class="jp-card"><%- include('../partials/join-banner', { label: label, href: '/play/' + mode + '?auto=1', newTab: true }) %></div>
 
     <div class="a-card">
       <h2>发给玩家</h2>
       <div class="jp-acts">
-        <button type="button" class="abtn abtn-gold" data-copy="<%= shareText %>">📋 复制邀请文案和链接</button>
-        <button type="button" class="abtn abtn-grey" data-copy="<%= joinUrl %>">🔗 只复制链接</button>
-        <a class="abtn abtn-grey" href="/img/join-<%= mode %>-qr.jpg" download="立即加入<%= label %>赛事.jpg">⬇️ 下载图片（带二维码）</a>
+        <button type="button" class="abtn abtn-gold" data-copy="<%= joinUrl %>">🔗 复制链接（聊天软件用）</button>
+        <button type="button" class="abtn abtn-grey" id="jp-img">🖼️ 复制可点击图片（邮件用）</button>
       </div>
       <div id="jp-msg" role="status" aria-live="polite"></div>
-      <a class="jp-link" href="<%= joinUrl %>" target="_blank" rel="noopener"><%= joinUrl %></a>
       <ul class="jp-help">
-        <li><strong>发链接：</strong>玩家点开就看到上面这张图，点一下直接进入<%= label %>随机赛事，不用登录。</li>
-        <li><strong>发图片：</strong>聊天里的图片本身不能点击，所以下载的图片带有二维码，玩家长按识别或扫码，直接进入<%= label %>随机赛事。</li>
-        <li>第一次来的玩家会先填一个名字，然后自动开始匹配。</li>
+        <li><strong>Messenger、WhatsApp、短信：</strong>粘贴链接，聊天里通常会自动显示上面这张图，玩家点图片直接进入<%= label %>随机赛事。</li>
+        <li><strong>邮件：</strong>点「复制可点击图片」，粘贴到邮件正文，图片本身就能点。</li>
+        <li><strong>微信：</strong>粘贴链接，玩家点开后看到这张图，点图片进入。微信不允许聊天里的普通图片带链接；要发图片，请用<a href="/img/join-<%= mode %>-qr.jpg" download="立即加入<%= label %>赛事.jpg">带二维码的图片</a>，长按识别进入。</li>
       </ul>
-      <img class="jp-qr" src="/img/join-<%= mode %>-qr.jpg" alt="带二维码的<%= label %>赛事图片">
     </div>
   </main>
 </div>
@@ -45,7 +40,7 @@
 document.querySelectorAll('[data-copy]').forEach(function(btn){
   btn.addEventListener('click', function(){
     var text = btn.dataset.copy, msg = document.getElementById('jp-msg');
-    function ok(){ msg.textContent = '✅ 已复制，去微信粘贴即可'; }
+    function ok(){ msg.textContent = '✅ 链接已复制，去聊天窗口粘贴即可'; }
     function old(){
       var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select(); var done = false;
@@ -54,6 +49,18 @@ document.querySelectorAll('[data-copy]').forEach(function(btn){
     }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, old); else old();
   });
+});
+/* 复制带链接的图片：粘贴到 Gmail/Outlook/Word 后，图片本身可点击 */
+document.getElementById('jp-img').addEventListener('click', function(){
+  var msg = document.getElementById('jp-msg'), url = <%- JSON.stringify(joinUrl) %>, img = <%- JSON.stringify(imgUrl) %>;
+  var box = document.createElement('div'); box.contentEditable = 'true'; box.style.cssText = 'position:fixed;left:-9999px;top:0';
+  box.innerHTML = '<a href="' + url + '"><img src="' + img + '" width="600" height="315" alt="立即加入<%= label %>赛事" style="border:0"></a>';
+  document.body.appendChild(box);
+  var html = box.innerHTML, sel = getSelection(), r = document.createRange(); r.selectNode(box.firstChild); sel.removeAllRanges(); sel.addRange(r);
+  function onCopy(e){ e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', url); e.preventDefault(); }
+  document.addEventListener('copy', onCopy); var ok = false; try { ok = document.execCommand('copy'); } catch(e){}
+  document.removeEventListener('copy', onCopy); sel.removeAllRanges(); box.remove();
+  msg.textContent = ok ? '✅ 图片已复制，粘贴到邮件正文即可' : '❌ 复制失败，请换 Chrome 或 Safari 再试';
 });
 </script>
 </body>

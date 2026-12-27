@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <script>
+    /* Messenger/WhatsApp/短信等：聊天里已经显示这张图(og:image)，点图过来就直接进入匹配，不再让人点第二次。
+       微信不显示链接预览图：在微信里打开时先展示图片，点图片进入。抓取预览的机器人不跑脚本，照常读到下面的 og 标签 */
+    if (!/MicroMessenger/i.test(navigator.userAgent)) location.replace('/play/<%= mode %>?auto=1');
+  </script>
   <title>立即加入<%= label %>赛事 · 硅谷掼蛋协会</title>
   <!-- 微信/Messenger 等分享时的预览卡片 -->
   <meta property="og:type" content="website">
