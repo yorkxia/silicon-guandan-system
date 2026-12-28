@@ -1,0 +1,92 @@
+/* ════════ 手牌与整桌自动定尺寸（四人/六人共用，请勿在两个页面里各改一份）════════
+   牌少→牌大但有上限；牌多→先缩牌、再压列距，保证任何屏幕都放得下、整排居中。
+   叠牌：平时露出 36%；某一列太高(例如六人局同点十几张)只收紧那一列。*/
+var CARD_RATIO = 1.31, CARD_PITCH = .91, CARD_PEEK = .36;
+function gdTable(){                                   // 牌桌本地宽高(竖屏旋转后仍是"横的")
+  var p = gdPortrait();
+  return { W: p ? window.innerHeight - GD_SX : window.innerWidth, H: p ? window.innerWidth : window.innerHeight };
+}
+function gdUi(){ return +(document.body.style.getPropertyValue('--ui') || 1); }
+/* 尺寸计算无论如何不能影响打牌：真出错就沿用上一次的尺寸 */
+function fitCards(){ try { _fitCards(); } catch(err) { console.error('[fitCards]', err); } }
+function _fitCards(shrink){
+  var six = GAME_MODE === '6p', sc = document.getElementById(six ? 'hand-scroll-6p' : 'hand-scroll');
+  if (!sc) return;
+  var T = gdTable(), B = document.body;
+  var ui = Math.min(4, T.W / 860, T.H / 430);
+  if (ui < 1.06) ui = Math.max(.72, Math.min(1, T.W / 760, T.H / 372));      // 普通手机=1；特小屏整桌等比缩小
+  if (ui > .98 && ui < 1) ui = 1;
+  B.style.setProperty('--ui', ui.toFixed(3)); B.classList.toggle('gd-big', ui !== 1);
+
+  /* 手牌区底边正好让开底部按钮栏 */
+  var bar = document.getElementById('combo-bar'), barH = bar ? bar.offsetHeight : 0;
+  var area = document.getElementById(six ? 'my-hand-6p' : 'my-hand-area');
+  if (area && barH) area.style.paddingBottom = (barH + 1) + 'px';
+
+  var cols = sc.querySelectorAll('.hand-col'), n = cols.length; if (!n) return;
+  var cs = getComputedStyle(sc), avail = sc.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  if (avail <= 0) return;
+  var w = Math.min(T.W * (six ? .066 : .08), T.H * (six ? .165 : .18) / CARD_RATIO, avail / (1 + CARD_PITCH * (n - 1))) * (shrink || 1);
+  var pitch = w * CARD_PITCH;
+  if (w < 34 && n > 1){ w = Math.min(34, avail); pitch = Math.min(w * CARD_PITCH, (avail - w) / (n - 1)); }   // 屏太窄：牌不再缩小，改为多压一点
+  var h = w * CARD_RATIO;
+  sc.style.setProperty('--hcw', w.toFixed(2) + 'px');
+  sc.style.setProperty('--hch', h.toFixed(2) + 'px');
+  sc.style.setProperty('--hcp', pitch.toFixed(2) + 'px');
+
+  /* 最高的一列允许多高：要给牌桌中间(座位、桌上的牌、出牌按钮)留出地方 */
+  var top = document.getElementById('top-bar'), topH = top ? top.offsetHeight : 64;
+  var pan = document.querySelector('.side-panel'), over = six && pan ? Math.max(0, gdLocalRect(pan).b - topH) : 0;   // 放大后的记分框伸出顶栏多少
+  B.style.setProperty('--seat-top', (over + 24 * ui + 2).toFixed(0) + 'px');
+  var maxH = six ? Math.min(T.H - topH - 114 * ui - over - barH - h * .12 - 10, T.H * .44) : T.H * (T.H < 380 ? .40 : .42), tall = 0;
+  cols.forEach(function(c){
+    var m = c.children.length; if (m < 2) return;
+    var pk = Math.max(Math.min(h * CARD_PEEK, (maxH - h) / (m - 1)), m > 6 ? h * .13 : h * .27);
+    c.style.setProperty('--pk', pk.toFixed(2) + 'px');
+    tall = Math.max(tall, h + pk * (m - 1));
+  });
+  if (!shrink && tall > maxH + 1) return _fitCards(Math.max(.82, maxH / tall));   // 收紧叠牌还不够：整手牌再缩小一点(只重算一次)
+  if (six){                                           // 极高的一列仍超出时，由牌桌让出一点，不让牌尾落到底栏下面
+    var board = document.getElementById('hex-board');
+    if (board) board.style.minHeight = Math.max(94 * ui, Math.min(130 * Math.max(1, ui), T.H - topH - barH - tall - h * .12 - 10)) + 'px';
+  }
+}
+/* 只改选中状态，不重画整手牌：点牌立即有反应，低端手机也跟手 */
+function paintSelection(){
+  document.querySelectorAll('.hand-card').forEach(function(el){
+    el.classList.toggle('selected', selected.indexOf(el.dataset.code + '_' + el.dataset.idx) >= 0);
+  });
+}
+window.addEventListener('resize', function(){ requestAnimationFrame(fitCards); });
+window.addEventListener('load', fitCards);
+
+/* 桌上打出的牌摆好以后再校一遍：不遮住左右玩家的名字框，不压到出牌按钮和手牌 */
+function settlePlays(){ try { _settlePlays(); } catch(err) { console.error('[settlePlays]', err); } }
+function _settlePlays(){
+  var T = gdTable(), row = turnRowEl(), a = row && row.classList.contains('show') ? gdLocalRect(row) : null;
+  var area = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'my-hand-area'), hand = area && myHand.length ? gdLocalRect(area) : null;
+  document.querySelectorAll('.seat-play').forEach(function(el){
+    if (el.style.display === 'none' || el.classList.contains('sp-reveal')) return;
+    if (el.style.transform) el.style.transform = '';
+    var c = gdLocalRect(el), seat = +el.id.slice(10), panel = seatPanelEl(seat); if (!c.w || !panel) return;
+    var x = (c.l + c.r) / 2, y = (c.t + c.b) / 2, p = gdLocalRect(panel), pm = (p.l + p.r) / 2;
+    var top = Math.abs(pm - T.W / 2) < T.W * .12;
+    if (seat !== mySeat && !top) y = (p.t + p.b) / 2;                       // 左右玩家的牌与名字框齐平
+    if (hand && seat !== mySeat && y + c.h / 2 > hand.t - 2) y = hand.t - 2 - c.h / 2;
+    var cross = function(q){ return q && y - c.h / 2 < q.b && y + c.h / 2 > q.t; };
+    if (seat === mySeat || top){           // 上方玩家/本人：竖向让开按钮行
+      if (a && cross(a) && c.r > a.l && c.l < a.r) y = a.t - 4 - c.h / 2;
+      if (top && a && y - c.h / 2 < p.b + 2){                             // 屏太矮：略微缩小，尽量不盖住对家名字
+        var kt = Math.max(.72, Math.min(1, (a.t - 4 - p.b - 2) / c.h));
+        if (kt < 1){ el.style.transform = 'translate(-50%,-50%) scale(' + kt.toFixed(3) + ')'; y = a.t - 4 - c.h * kt / 2; }
+      }
+    } else {                                                              // 左右玩家：夹在名字框和按钮行之间，空位不够就略微缩小
+      var L = pm < T.W / 2, near = cross(p) ? (L ? p.r + 4 : T.W - p.l + 4) : 4, far = cross(a) ? (L ? a.l : T.W - a.r) - 6 : T.W / 2 - 4;
+      var k = Math.max(.64, Math.min(1, (far - near) / c.w)), half = c.w * k / 2, d = L ? x : T.W - x;
+      d = Math.min(Math.max(d, near + half), far - half);
+      x = L ? d : T.W - d;
+      if (k < 1) el.style.transform = 'translate(-50%,-50%) scale(' + k.toFixed(3) + ')';
+    }
+    el.style.left = x.toFixed(1) + 'px'; el.style.top = y.toFixed(1) + 'px';
+  });
+}

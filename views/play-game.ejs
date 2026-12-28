@@ -1036,6 +1036,7 @@
     .wait-dots span:nth-child(3) { animation-delay: .4s; }
     @keyframes dotBlink { 0%,80%,100%{opacity:.2} 40%{opacity:1} }
   </style>
+<%- include('partials/hand-fit-css') %>
 </head>
 <body>
 
@@ -1354,7 +1355,7 @@
 
 <script src="/js/gd-safe.js"></script>
 <script src="/socket.io/socket.io.js"></script>
-<script src="/js/cards.js"></script>
+<script src="/js/cards.js?v=2"></script>
 <script>
 /* ════════════════════ 状态变量 ════════════════════ */
 var ROOM_CODE  = '<%= roomCode %>';
@@ -1774,7 +1775,8 @@ socket.on('game:state', function(d){
     document.getElementById('my-turn-badge-6p').style.display = isMyTurn ? 'inline' : 'none';
     syncButtons6p();
     var hint6 = document.getElementById('action-hint-6p');
-    if (isMyTurn && !hasLastPlay) hint6.textContent = '先出方 · 可出任意牌型';
+    if (d.roundOver) hint6.textContent = '本局结束';
+    else if (isMyTurn && !hasLastPlay) hint6.textContent = '先出方 · 可出任意牌型';
     else if (isMyTurn && d.lastPlay) hint6.textContent = '需压过：' + d.lastPlay.label;
     else {
       var tp = players.find(function(p){ return p.seat===d.turnSeat; });
@@ -1785,7 +1787,8 @@ socket.on('game:state', function(d){
     renderCenterPlay(d.lastPlay);
     document.getElementById('my-turn-badge').style.display = isMyTurn ? 'block' : 'none';
     syncButtons();
-    if(isMyTurn && !hasLastPlay) setHint('先出方 · 可出任意牌型','my-lead');
+    if (d.roundOver) setHint('本局结束','');
+    else if(isMyTurn && !hasLastPlay) setHint('先出方 · 可出任意牌型','my-lead');
     else if(isMyTurn && d.lastPlay) setHint('需压过：' + d.lastPlay.label,'my-beat');
     else {
       var tp = players.find(function(p){ return p.seat===d.turnSeat; });
@@ -1944,6 +1947,11 @@ function gdPositionAboveHand(el, gap){
   }
   gdSafePlace(el, vx, vy, document.body, 'bottom');
 }
+/* 摊牌标题带上玩家名字：牌多时会盖住座位框，也能一眼看出是谁的牌 */
+function escReveal(seat){
+  var p = (players || []).find(function(x){ return x.seat === seat; });
+  return p && p.name ? String(p.name).replace(/[&<>"']/g, function(c){ return '&#' + c.charCodeAt(0) + ';'; }) + ' · ' : '';
+}
 function renderSeatPlays(sp){
   sp = sp || {};
   _seatPlaysLast = sp;              // 屏幕尺寸/状态栏变化后按新位置重摆用，见 turn-row
@@ -1966,7 +1974,7 @@ function renderSeatPlays(sp){
       var rCards = sortHandLevel(play.cards || [], levelCard), rHtml = '';
       for (var ri = 0; ri < rCards.length; ri++) rHtml += miniCardHtml(rCards[ri]);
       el.className = 'seat-play sp-reveal';
-      el.innerHTML = '<span class="sp-reveal-tag">摊牌 · ' + rCards.length + '张</span>' + rHtml;
+      el.innerHTML = '<span class="sp-reveal-tag">' + escReveal(seat) + '摊牌 · ' + rCards.length + '张</span>' + rHtml;
     } else {
       /* 原有横向平铺：级牌感知排序后一张张横排；≤5张单行，>5张换行(每行≤5) */
       var cards = sortHandLevel(play.cards || [], levelCard), html = '';
@@ -1978,12 +1986,13 @@ function renderSeatPlays(sp){
     }
     var px = r.left + r.width/2, py = r.top + r.height/2;
     var dx = cx - px, dy = cy - py, len = Math.sqrt(dx*dx + dy*dy) || 1;
-    var off = Math.min(len * 0.4, 105);   /* 倒计时球已停在右下死区，各家出牌统一贴座位即可 */
+    var off = Math.min(len * 0.4, 105 * gdUi());   /* 倒计时球已停在右下死区，各家出牌统一贴座位即可 */
     var pos = gdToLocal(px + dx/len*off, py + dy/len*off);   // 竖屏旋转换算
     el.style.display = 'flex';
     el.style.left = pos.x + 'px';
     el.style.top  = pos.y + 'px';
   }
+  settlePlays();
 }
 
 /* 掉线 / 重连通知 */
@@ -2261,7 +2270,7 @@ function renderCenterPlay(lastPlay){
 }
 
 function miniCardHtml(code){
-  return '<div class="mc">' + GDCard.faceSVG(code) + '</div>';
+  return '<div class="mc">' + GDCard.faceSVG(code, levelCard) + '</div>';
 }
 
 /* #5 出牌牌型结构化排列：三带二=上三下二；三连对(姊妹对)=小→大三对横排；其它平铺 */
@@ -2405,11 +2414,13 @@ function sortComboCards(cards, combo, level){
    这里独立再挂一条 touch 事件通路 + 保底 click，用时间戳去重，任意一条通路命中即触发。*/
 var TAP_SLOP = 14;
 function attachTap(el, fn){
-  var lastFire = 0;
-  function fire(){
+  var lastFire = 0, lastVia = '';
+  /* 同一次点击会依次走 pointerup → touchend → click 几条通路：只认最先到的那条，其余 700 毫秒内忽略。
+     同一条通路再次触发 = 玩家真的又点了一下，立即响应(快速连点不丢) */
+  function fire(via){
     var now = Date.now();
-    if (now - lastFire < 300) return;   // 同一次点击可能被多条通路重复触发，去重
-    lastFire = now;
+    if (via !== lastVia && now - lastFire < 700) return;
+    lastFire = now; lastVia = via;
     fn();
   }
   var sx = 0, sy = 0, moved = false, down = false;
@@ -2422,7 +2433,7 @@ function attachTap(el, fn){
     if (Math.abs(e.clientX - sx) > TAP_SLOP || Math.abs(e.clientY - sy) > TAP_SLOP) moved = true;
   });
   el.addEventListener('pointerup', function(){
-    if (down && !moved) fire();   // 仅"静止轻点"才选牌；一次点击=一张牌，绝不多选
+    if (down && !moved) fire('pointerup');   // 仅"静止轻点"才选牌；一次点击=一张牌，绝不多选
     down = false;
   });
   el.addEventListener('pointercancel', function(){ down = false; moved = false; });
@@ -2438,10 +2449,10 @@ function attachTap(el, fn){
     var t = e.changedTouches && e.changedTouches[0];
     if (t && (Math.abs(t.clientX - tx) > TAP_SLOP || Math.abs(t.clientY - ty) > TAP_SLOP)) tmoved = true;
   }, { passive: true });
-  el.addEventListener('touchend',    function(){ if (tdown && !tmoved) fire(); tdown = false; });
+  el.addEventListener('touchend',    function(){ if (tdown && !tmoved) fire('touchend'); tdown = false; });
   el.addEventListener('touchcancel', function(){ tdown = false; tmoved = false; });
 
-  el.addEventListener('click', function(){ fire(); });   // 极端环境下最后兜底
+  el.addEventListener('click', function(){ fire('click'); });   // 极端环境下最后兜底
 }
 
 /* 牌数格式：开局不显示，剩 ≤10 张才显示 */
@@ -2816,6 +2827,7 @@ function findStraight(){
 }
 
 <%- include('partials/turn-row') %>
+<%- include('partials/hand-fit') %>
 <%- include('partials/tidy-hand') %>
 /* 点圆球：执行动作，并短暂浮现该球的文字标签（触屏无悬停）*/
 function comboTapBall(el, fn){
@@ -2895,7 +2907,7 @@ function buildHandCardEl(code, idx, onClick){
   var card = document.createElement('div');
   card.className = 'hand-card' + (isSel ? ' selected' : '');
   card.dataset.code = code; card.dataset.idx = idx;   // 供滑动选牌命中
-  card.innerHTML = GDCard.faceSVG(code);              // 高清矢量牌面
+  card.innerHTML = GDCard.faceSVG(code, levelCard);              // 高清矢量牌面
   var _cmb = comboOfKey(key);
   if (_cmb) { card.classList.add('locked'); card.style.setProperty('--combo', _cmb.color); }
   /* 进贡态：供牌方仅对推荐的最大牌加金色高亮提示，其余牌保持正常颜色可选（不再变暗/锁死）；
@@ -2934,32 +2946,7 @@ function renderHand(hand){
 
 /* ── 手牌自适应：依可用宽度与列数动态定牌面尺寸，保证任何机型都「满屏且不溢出右边」──
    列数(不同点数组数)越多、屏幕越窄→牌越小；宽屏则放大到上限，兼顾适老可读。*/
-function fitHand(){
-  var scroll = document.getElementById('hand-scroll');
-  if (!scroll) return;
-  var cols = scroll.querySelectorAll('.hand-col').length;
-  if (!cols) return;
-  var padL = 54, padR = 14;          // 与 #hand-scroll padding 对应(左让开圆球)
-  var gap  = 5.25;                    // 列间距初值
-  var avail = scroll.clientWidth - padL - padR;
-  if (avail <= 0) return;
-  var MAXW = 48, MINW = 26;
-  var w = (avail - (cols - 1) * gap) / cols;
-  w = Math.max(MINW, Math.min(MAXW, w));
-  /* 极窄+牌多：MINW 仍放不下 → 再压缩列间距兜底(下限1px)，实在不够才交给横向滚动 */
-  if (cols * w + (cols - 1) * gap > avail && cols > 1) {
-    gap = Math.max(1, (avail - cols * w) / (cols - 1));
-  }
-  var h = w * 67 / 48;               // 维持 5:7 比例
-  /* 整排牌适度右移到"左中"：取右侧空位的六成，最多 56px(牌越打越少时不会一直往右跑)；
-     牌满一屏时空位为 0，不移也不缩牌 */
-  var spare = Math.max(0, avail - cols * w - (cols - 1) * gap);
-  scroll.style.paddingLeft = (padL + Math.min(56, spare * 0.6)).toFixed(2) + 'px';
-  scroll.style.setProperty('--hcw', w.toFixed(2) + 'px');
-  scroll.style.setProperty('--hch', h.toFixed(2) + 'px');
-  scroll.style.setProperty('--hcgap', gap.toFixed(2) + 'px');
-  scroll.style.setProperty('--hcstack', (-(h * 0.70)).toFixed(2) + 'px');   // 叠牌露出约30%
-}
+function fitHand(){ fitCards(); }
 
 function toggleCard(code,idx){
   if (typeof tbTapCard === 'function' && tbEx.length && tbTapCard(code)) return;  // 进贡态：点牌=供/还
@@ -2987,7 +2974,7 @@ function toggleCard(code,idx){
     var i = selected.indexOf(key);
     if(i>=0) selected.splice(i,1); else selected.push(key);
   }
-  renderHand(myHand);
+  paintSelection();
   syncButtons();
   updateSelInfo();
   updatePlayButtonState();
@@ -3389,7 +3376,7 @@ function renderTieOverlay(){
   tieCards.forEach(function(c){
     var el = document.createElement('div');
     el.className = 'tie-card-box' + (iAmActive ? ' pickable' : '');
-    el.innerHTML = '<div class="tc-face">' + GDCard.faceSVG(c.card) + '</div><div class="tc-who">' + esc(tieNameOf(c.giverId)) + '</div>';
+    el.innerHTML = '<div class="tc-face">' + GDCard.faceSVG(c.card, levelCard) + '</div><div class="tc-who">' + esc(tieNameOf(c.giverId)) + '</div>';
     if (iAmActive) el.onclick = function(){
       socket.emit('tribute:tie_pick', { token: MY_TOKEN, roomCode: ROOM_CODE, card: c.card });
     };
@@ -3621,7 +3608,7 @@ function flyTributeCard(fromSeat, toSeat, code, labelTxt) {
     + 'box-shadow:0 10px 28px rgba(0,0,0,.6);z-index:301;'
     + 'transition:transform '+TRIBUTE_FLY_MS+'ms cubic-bezier(.34,.02,.28,1),opacity .35s ease;'
     + 'transform:translate('+x0+'px,'+y0+'px) scale(.55);';
-  el.innerHTML = GDCard.faceSVG(code);
+  el.innerHTML = GDCard.faceSVG(code, levelCard);
   layer.appendChild(el);
   if (labelTxt) {
     var lb = document.createElement('div');
@@ -3766,7 +3753,7 @@ function build6pCardEl(code, idx){
   var card = document.createElement('div');
   card.className = 'hand-card hand-card-6p' + (isSel ? ' selected' : '');
   card.dataset.code = code; card.dataset.idx = idx;
-  card.innerHTML = GDCard.faceSVG(code);              // 高清矢量牌面
+  card.innerHTML = GDCard.faceSVG(code, levelCard);              // 高清矢量牌面
   attachTap(card, (function(c, i){ return function(){ toggleCard6p(c, i); }; })(code, idx));
   return card;
 }

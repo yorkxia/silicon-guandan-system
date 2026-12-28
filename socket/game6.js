@@ -22,7 +22,8 @@ const TRIBUTE_SECONDS    = 20;   // 供牌/还牌：玩家 20 秒不操作则系
 const TAKEOVER_GRACE_MS  = 40 * 1000;  // 退出/掉线满 40 秒 → 转机器人托管
 /* 提前收局展示时长：一方整队(头/二/三游)先出完，或桌上只剩末游一人，胜负已定、名次已经能
    全部排出——没必要逼剩下的人继续打完，直接把他们手里的牌摊开给全场看 10 秒，再进结算/重新发牌。 */
-const REVEAL_DISPLAY_MS  = 10000;
+const LAST_PLAY_MS       = 20000;   // 先让最后一手牌在桌面上停留 20 秒
+const REVEAL_DISPLAY_MS  = 10000;   // 再摊开下游的牌 10 秒，然后结算
 
 /* ─── 初始化游戏状态 ─────────────────────────────── */
 function initGameState(roomCode, roundId, roomId, seats, hands, levelTeam1, levelTeam2, gameMode, bankerTeam) {
@@ -336,7 +337,8 @@ function broadcastState(io, state) {
     seat: s.seat, team: s.team, playerId: s.playerId, name: s.name
   }));
   io.to(state.roomCode).emit('game:state', {
-    turnSeat:    state.turnSeat,
+    turnSeat:    state.roundOver ? 0 : state.turnSeat,      // 本局已定胜负：不再轮到任何人，客户端收起出牌按钮
+    roundOver:   !!state.roundOver,
     leadSeat:    state.leadSeat,
     lastPlay:    state.lastPlay ? {
       seat:  state.lastPlay.seat,
@@ -969,6 +971,7 @@ async function driveTributeBots(io, state) {
 async function applyPlay(io, state, playerId, cards, isAuto = false) {
   const mySeat = state.seats.find(s => s.playerId === playerId);
   if (!mySeat) return { error: '您不在此房间中' };
+  if (state.roundOver) return { error: '本局已结束，请稍候' };
   if (state.tributePhase) return { error: '进贡/还贡尚未完成，请稍候' };
   if (mySeat.seat !== state.turnSeat) return { error: '还没有轮到您出牌' };
 
@@ -1052,13 +1055,20 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
        没人需要也不能再出牌，不存在"轮到谁却卡住"的死锁风险。*/
     clearTurnTimer(state);
     state.turnDeadline = 0;
+    state.roundOver = true;               // 展示期间谁也不能再出牌/不出，否则会把桌上的最后一手牌清掉
     broadcastState(io, state);
-    /* 摊牌：把提前出局方手里剩的牌亮给全场看，停留 10 秒后再切到结算页/重新发牌 */
-    if (revealHands.length) io.to(state.roomCode).emit('game:reveal_hands', { hands: revealHands });
+    /* 最后一手牌停留 20 秒 → 摊开下游手里剩的牌 10 秒 → 结算页/重新发牌。
+       摊牌内容同时写进 seatPlays：展示期间有人重连、掉线引发的重新广播也不会把画面换掉 */
+    const alive = () => gameStates.get(state.roomCode) === state;   // 展示期间房间已关闭 → 不再结算，避免把关掉的房间又写活
     setTimeout(() => {
-      if (gameStates.get(state.roomCode) !== state) return;   // 展示期间房间已关闭 → 不再结算，避免把关掉的房间又写活
-      finishSafely(io, state);
-    }, REVEAL_DISPLAY_MS);
+      if (!alive()) return;
+      if (revealHands.length) {
+        state.seatPlays = {};
+        revealHands.forEach(h => { state.seatPlays[h.seat] = { cards: h.cards, reveal: true }; });
+        io.to(state.roomCode).emit('game:reveal_hands', { hands: revealHands });
+      }
+      setTimeout(() => { if (alive()) finishSafely(io, state); }, REVEAL_DISPLAY_MS);
+    }, LAST_PLAY_MS);
     return { ok: true };
   }
 
@@ -1073,6 +1083,7 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
 async function applyPass(io, state, playerId, isAuto = false) {
   const mySeat = state.seats.find(s => s.playerId === playerId);
   if (!mySeat) return { error: '您不在此房间中' };
+  if (state.roundOver) return { error: '本局已结束，请稍候' };
   if (state.tributePhase) return { error: '进贡/还贡尚未完成，请稍候' };
   if (mySeat.seat !== state.turnSeat) return { error: '还没有轮到您' };
 

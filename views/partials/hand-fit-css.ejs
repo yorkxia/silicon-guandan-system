@@ -1,0 +1,87 @@
+<style>
+    /* ═══════ 牌面与整桌尺寸（四人/六人共用，请勿在两个页面里各改一份）═══════
+       尺寸全部由 hand-fit.ejs 的 fitCards() 按屏幕和列数算出：
+         --hcw/--hch 牌宽高   --hcp 列距   每列自己的 --pk 叠牌露出高度   --ui 整桌缩放倍数(普通手机=1，平板/电脑放大，特小屏缩小) */
+    body { background: #0a7d73 radial-gradient(ellipse 62% 70% at 50% 42%, #17948488 0%, #0a7d7300 100%); }   /* 桌心柔和提亮，边缘仍是原色 */
+    #hand-scroll, #hand-scroll-6p {
+      touch-action: none;                              /* 手牌永远放得下、不需要滚动：手指滑动全部留给"滑动选牌"，不让浏览器当成拖页面而中断 */
+      gap: 0 !important; justify-content: center !important; align-items: flex-end;
+      padding: calc(var(--hch, 67px) * .12 + 3px) max(14px, env(safe-area-inset-right, 0px)) 3px max(14px, env(safe-area-inset-left, 0px)) !important;
+      overflow-x: hidden; overflow-y: hidden;
+    }
+    #my-hand-scroll-6p { padding: 0; overflow: hidden; }
+    #hand-scroll-wrap::after { display: none; }        /* 手牌保证放得下，不再需要"右边还有牌"的阴影 */
+    .hand-card, .hand-card.hand-card-6p {
+      width: var(--hcw, 48px); height: var(--hch, 63px); border-radius: calc(var(--hcw, 48px) * .095);
+      box-shadow: 0 1px 4px rgba(0,0,0,.35);
+      transition: transform .09s ease-out;
+    }
+    .hand-col, body.mode-6p .hand-col { margin-left: calc(var(--hcp, 44px) - var(--hcw, 48px)); }
+    .hand-col:first-child, body.mode-6p .hand-col:first-child { margin-left: 0; }
+    .hand-col .hand-card.stacked, body.mode-6p .hand-col .hand-card.stacked { margin-top: calc(var(--pk, 20px) - var(--hch, 63px)); }
+
+    /* 选中：向上抬起 + 红框 + 淡黄底；保持原来的上下叠放次序，不会盖住下面的牌 */
+    .hand-card.selected, .hand-card.locked.selected {
+      transform: translateY(calc(var(--hch, 63px) * -.12)); z-index: auto; outline: none; box-shadow: 0 1px 4px rgba(0,0,0,.35);
+    }
+    .hand-card.selected::after {
+      content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+      border: max(2px, calc(var(--hcw, 48px) * .045)) solid #FF2626; background: rgba(255,208,64,.26);
+    }
+    /* 手动锁牌：组内每张描彩边；一键理牌：不描边，只有左下角牌型名 */
+    .hand-col.combo-col { border: 0; padding: 0; margin-right: 0; background: none; border-radius: 0; }
+    .hand-card.locked { box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+    .hand-col.combo-col:not(.auto) .hand-card.locked:not(.selected)::after {
+      content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+      border: max(2px, calc(var(--hcw, 48px) * .05)) solid var(--combo, #FFD54A);
+    }
+    .hand-col.combo-col.auto .hand-card.locked:not(.selected) { box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+    .hand-col.combo-col.auto::after {
+      left: calc(var(--hcw, 48px) * .06); bottom: calc(var(--hcw, 48px) * .06);
+      font-size: max(9px, calc(var(--hcw, 48px) * .185)); line-height: 1.12; font-weight: 700;
+      padding: .18em .06em; border: 1px solid currentColor; border-radius: .25em; background: rgba(255,255,255,.94);
+    }
+
+    /* 桌上打出的牌：与手牌同一牌面、同一比例 */
+    .mc { width: calc(35px * var(--ui, 1)); height: calc(46px * var(--ui, 1)); border-radius: calc(4px * var(--ui, 1)); }
+    .sp-col .mc { margin-top: calc(-25px * var(--ui, 1)); }
+    .seat-play.sp-wrap { max-width: calc(184px * var(--ui, 1)); }
+    .seat-play.sp-reveal { max-width: calc(238px * var(--ui, 1) + 20px); }
+    .tie-card-box .tc-face { height: 53px; }
+
+    .pbox-side { padding-left: 2px; padding-right: 2px; }
+    .pbox-side .pbox-name { font-size: calc(13px * var(--ui, 1)) !important; letter-spacing: 0; }      /* 三个字的名字一行放得下 */
+    #my-name-6p { color: #fff; font-weight: 700; }
+
+    /* ── 平板/电脑/特小屏：座位框、记分框、按钮跟着屏幕按比例缩放(普通手机 --ui=1，不加这个类，完全不受影响)── */
+    body.gd-big #hex-board { max-width: none; }
+    body.gd-big .side-panel  { transform: scale(var(--ui)); transform-origin: left top; }
+    body.gd-big .room-box    { transform: scale(var(--ui)); transform-origin: right center; }
+    body.gd-big #top-bar     { padding-right: calc(16px + 92px * var(--ui)); }
+    body.gd-big #exit-btn    { transform: scale(var(--ui)); transform-origin: right top; }
+    body.gd-big #support-btn { transform: scale(var(--ui)); transform-origin: right top; right: calc(6px + 38px * var(--ui)); }
+    body.gd-big #zone-left, body.gd-big #zone-right { width: calc(50px * var(--ui)); }
+    body.gd-big .pbox-side   { width: calc(55px * var(--ui)); height: calc(55px * var(--ui)); min-height: 0; }
+    body.gd-big .pbox-top    { min-width: calc(55px * var(--ui)); max-width: calc(117px * var(--ui)); min-height: calc(55px * var(--ui)); }
+    body.gd-big #zone-top    { top: 0; transform: translate(-50%, 5px); }
+    body.gd-big .pbox-name   { font-size: calc(15px * var(--ui)); max-width: calc(52px * var(--ui)); }
+    body.gd-big .pbox-top .pbox-name { max-width: calc(105px * var(--ui)); }
+    body.gd-big .card-count-badge, body.gd-big .finish-badge { font-size: calc(11px * var(--ui)); }
+    body.gd-big .h-pbox      { width: calc(72px * var(--ui)); min-height: calc(44px * var(--ui)); }
+    body.gd-big .h-pbox.h-top-slot { width: auto; min-height: 0; }
+    body.gd-big .h-pbox-name { font-size: calc(13px * var(--ui)); max-width: calc(64px * var(--ui)); }
+    body.gd-big .h-pbox.h-top-slot .h-pbox-name { max-width: calc(130px * var(--ui)); }
+    body.gd-big .h-pbox .h-count, body.gd-big .h-badge-afk, body.gd-big .h-finish-badge { font-size: calc(11px * var(--ui)) !important; }
+    body.gd-big #table-felt  { width: calc(220px * var(--ui)); height: calc(180px * var(--ui)); max-height: none; }
+    body.gd-big #hex-center  { width: calc(200px * var(--ui)); height: calc(100px * var(--ui)); }
+    body.gd-big #my-name, body.gd-big #my-name-6p, body.gd-big #my-turn-badge, body.gd-big #my-turn-badge-6p { font-size: calc(12px * var(--ui)); }
+    body.gd-big .sp-pass     { font-size: calc(15px * var(--ui)); border-radius: calc(12px * var(--ui)); }
+    body.gd-big #combo-bar   { height: calc(38px * var(--ui) + env(safe-area-inset-bottom, 0px)); gap: calc(8px * var(--ui)); }
+    body.gd-big #combo-bar .cb-pills { gap: calc(8px * var(--ui)); }
+    body.gd-big #combo-bar .cb-pill { height: calc(28px * var(--ui)); font-size: calc(13px * var(--ui)); padding: 0 calc(16px * var(--ui)); border-radius: calc(14px * var(--ui)); }
+    body.gd-big #chat-fab    { height: calc(24px * var(--ui)); min-width: calc(35px * var(--ui)); border-radius: calc(12px * var(--ui)); }
+    body.gd-big .turn-row    { gap: calc(12px * var(--ui)); }
+    body.gd-big .turn-row .action-btn { min-width: calc(82px * var(--ui)); font-size: calc(14.7px * var(--ui)); padding: calc(9px * var(--ui)) calc(12px * var(--ui)); border-radius: calc(20px * var(--ui)); }
+    body.gd-big .turn-row .action-btn.play { width: calc(92px * var(--ui)); padding-left: 4px; padding-right: 4px; }
+    body.gd-big .turn-clock  { width: calc(40px * var(--ui)); height: calc(40px * var(--ui)); font-size: calc(17px * var(--ui)); }
+</style>

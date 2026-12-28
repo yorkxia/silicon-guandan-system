@@ -19,23 +19,17 @@ function gdLocalRect(el){
   return { l: r.top - GD_SX, t: W - r.right, r: r.bottom - GD_SX, b: W - r.left, w: r.height, h: r.width };
 }
 function positionTurnRow(row){
-  var hand = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'my-hand-area');
+  var hand = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'hand-scroll');
   if (!hand) return;
   var h = gdLocalRect(hand); if (!h.h) return;
-  var top = Math.round(h.t - 6) + 'px';
+  /* 四人：左侧"昵称·该您出牌·已选·取消"够不着按钮时，按钮贴着手牌；否则升到那一行上面，避免"不出"盖住"取消" */
+  if (GAME_MODE !== '6p'){
+    var nm = document.getElementById('my-name'), info = document.getElementById('my-info-row');
+    if (nm && info && nm.offsetWidth + 225 * gdUi() > gdLocalRect(row).l) h = gdLocalRect(info);
+  }
+  var top = Math.round(h.t - 3) + 'px';
   if (row.style.top !== top) row.style.top = top;
-  /* 左右玩家刚出的牌若伸到按钮底下(小屏+5 张以上) → 整副往外让开，保证要压的牌看得全 */
-  var a = gdLocalRect(row), W = gdPortrait() ? window.innerHeight - GD_SX : window.innerWidth;
-  document.querySelectorAll('.seat-play').forEach(function(el){
-    if (el.style.display === 'none') return;
-    el.style.transform = '';
-    var c = gdLocalRect(el); if (!c.w || c.b <= a.t || c.t >= a.b || c.r <= a.l || c.l >= a.r) return;
-    var mid = (c.l + c.r) / 2;
-    if (Math.abs(mid - W / 2) < W * 0.1) { el.style.top = (parseFloat(el.style.top) - (c.b - a.t) - 4) + 'px'; return; }
-    var room = mid < W / 2 ? a.l - 8 : W - a.r - 8, k = Math.min(1, room / c.w);      // 空位不够就略微缩小
-    el.style.left = (mid < W / 2 ? a.l - 6 - c.w * k / 2 : a.r + 6 + c.w * k / 2) + 'px';
-    if (k < 1) el.style.transform = 'translate(-50%,-50%) scale(' + k.toFixed(3) + ')';
-  });
+  settlePlays();                                   // 桌上的牌让开按钮行和名字框
 }
 
 /* 屏幕尺寸、方向或状态栏高度变了 → 桌上已出的牌按新位置重摆(已收走的不再出现)，手牌重新适配 */
@@ -47,7 +41,7 @@ function replaceSeatPlays(){
     renderSeatPlays(_seatPlaysLast);
     document.querySelectorAll('.seat-play').forEach(function(el){ if (on.indexOf(el.id) < 0) el.style.display = 'none'; });
   }
-  if (GAME_MODE === '6p') fitHand6p();
+  fitCards();
   syncTurnRow();
 }
 window.addEventListener('resize', function(){ clearTimeout(_replaceT); _replaceT = setTimeout(replaceSeatPlays, 160); });
@@ -72,7 +66,7 @@ function placeSeatClock(el, seat){
   var p = gdLocalRect(panel); if (!p.w || !p.h) return false;
   var W = gdPortrait() ? window.innerHeight - GD_SX : window.innerWidth;
   var H = gdPortrait() ? window.innerWidth  : window.innerHeight;
-  var px = (p.l + p.r) / 2, py = (p.t + p.b) / 2, R = 20, gap = 8, x, y;
+  var px = (p.l + p.r) / 2, py = (p.t + p.b) / 2, R = (el.offsetWidth || 40) / 2, gap = 8, x, y;
   if (Math.abs(px - W / 2) < W * 0.12) { x = px; y = py < H / 2 ? p.b + gap + R : p.t - gap - R; }   // 上/下方玩家
   else                                 { y = py; x = px < W / 2 ? p.r + gap + R : p.l - gap - R; }   // 左/右侧玩家
   el.style.left = Math.min(Math.max(x, R + 4), W - R - 4) + 'px';

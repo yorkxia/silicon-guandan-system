@@ -205,23 +205,7 @@ function untidyHand(){
 }
 /* 手动凑顺子/同花顺前先放开理好的组，否则那些牌会被当成"已锁定"而凑不出来 */
 function withoutTidy(fn){ return function(){ if (tidyOn()) untidyHand(); fn(); }; }
-/* 六人页牌面是固定尺寸：某列叠得太高、屏幕又矮时，把露出的角标收紧一点，不让牌尾被底栏盖住 */
-function fitHand6p(){
-  var sc = document.getElementById('hand-scroll-6p'), bar = document.getElementById('combo-bar'); if (!sc || !bar) return;
-  sc.style.setProperty('--st6', '-39px');
-  sc.style.setProperty('--cg6', '2.25px');
-  var cols = sc.children, n = cols.length;               // 牌桌较窄而点数又多：列与列略微相叠，两头不出屏
-  if (n > 1){
-    var box = gdLocalRect(sc), cs = getComputedStyle(sc);
-    var wide = gdLocalRect(cols[n-1]).r - gdLocalRect(cols[0]).l - (Math.min(box.w, document.body.offsetWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-    if (wide > 0) sc.style.setProperty('--cg6', (2.25 - Math.min(16, wide / (n - 1))).toFixed(2) + 'px');
-  }
-  var max = 0; sc.querySelectorAll('.hand-col').forEach(function(c){ max = Math.max(max, c.children.length); });
-  var last = sc.querySelector('.hand-col .hand-card:last-child'); if (!last || max < 2) return;
-  var b = gdLocalRect(bar); if (!b.h) return;
-  var over = gdLocalRect(last).b + 2 - b.t;
-  if (over > 0) sc.style.setProperty('--st6', (-39 - Math.min(7, over / (max - 1))).toFixed(1) + 'px');
-}
+function fitHand6p(){ fitCards(); }
 function syncTidyBtn(){
   var b = document.getElementById('cb-tidy-btn'); if (!b) return;
   var t = tidyOn() ? '恢复排列' : '一键理牌';
