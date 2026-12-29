@@ -22,7 +22,7 @@ const TRIBUTE_SECONDS    = 20;   // 供牌/还牌：玩家 20 秒不操作则系
 const TAKEOVER_GRACE_MS  = 40 * 1000;  // 退出/掉线满 40 秒 → 转机器人托管
 /* 提前收局展示时长：双下/三下(头游整队先出完)或只剩末游一人时，胜负已定，没必要逼剩下的
    人继续打完——直接把他们手里剩的牌摊开给全场看 10 秒，再进结算/重新发牌。 */
-const LAST_PLAY_MS       = 20000;   // 先让最后一手牌在桌面上停留 20 秒
+const LAST_PLAY_MS       = 15000;   // 先让最后一手牌在桌面上停留 15 秒
 const REVEAL_DISPLAY_MS  = 10000;   // 再摊开下游的牌 10 秒，然后结算
 
 /* ─── 初始化游戏状态 ─────────────────────────────── */
@@ -1073,7 +1073,7 @@ async function applyPlay(io, state, playerId, cards, isAuto = false) {
     state.turnDeadline = 0;
     state.roundOver = true;               // 展示期间谁也不能再出牌/不出，否则会把桌上的最后一手牌清掉
     broadcastState(io, state);
-    /* 最后一手牌停留 20 秒 → 摊开下游手里剩的牌 10 秒 → 结算页/重新发牌。
+    /* 最后一手牌停留 15 秒 → 摊开下游手里剩的牌 10 秒 → 结算页/重新发牌。
        摊牌内容同时写进 seatPlays：展示期间有人重连、掉线引发的重新广播也不会把画面换掉 */
     const alive = () => gameStates.get(state.roomCode) === state;   // 展示期间房间已关闭 → 不再结算，避免把关掉的房间又写活
     setTimeout(() => {

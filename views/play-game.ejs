@@ -441,8 +441,8 @@
     #combo-bar {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
       display: flex; align-items: center; justify-content: flex-end; gap: 7px;
-      height: calc(35px + env(safe-area-inset-bottom, 0));
-      padding: 0 9px env(safe-area-inset-bottom, 0);
+      height: calc(35px + var(--gd-sb, 0px));
+      padding: 0 9px var(--gd-sb, 0px);
       background: transparent;   /* 底带透明，露出青绿毡面 */
       overflow-x: auto; overflow-y: hidden;   /* 按钮多、窄屏放不下时横向滑动，绝不裁掉/藏起任何一个按钮 */
     }
@@ -1866,6 +1866,7 @@ function showSeatBubble(seat, text, bg){
     'left:' + at.x + 'px;top:' + at.y + 'px;' +
     'transform:translate(-50%,-50%) scale(.5);opacity:0;transition:transform .18s,opacity .18s;';
   document.body.appendChild(b);
+  var hw = b.offsetWidth / 2 + 4; b.style.left = Math.max(hw, Math.min(gdTable().W - hw, at.x)) + 'px';   // 靠边的座位：气泡整个留在屏内
   requestAnimationFrame(function(){ b.style.opacity = '1'; b.style.transform = 'translate(-50%,-50%) scale(1)'; });
   setTimeout(function(){
     b.style.opacity = '0';
@@ -2204,7 +2205,7 @@ function fillPlayerBox(boxId, avatarId, nameId, buddyId, ccountId, cardsId, fini
 
   /* 名字（唯一常显信息）*/
   var nameEl = document.getElementById(nameId);
-  nameEl.textContent = (p.name || '—') + (offline ? ' 🤖托管' : '');
+  nameEl.textContent = p.name || '—';        // "托管"改在下半格显示，不再和名字挤在一起被切掉
   nameEl.className   = 'pbox-name' + (isActive?' active':'') + (offline?' offline':'');
 
   /* 名次徽章 or ≤10 报数 or 空 */
@@ -2218,8 +2219,8 @@ function fillPlayerBox(boxId, avatarId, nameId, buddyId, ccountId, cardsId, fini
   } else {
     finEl.style.display = 'none';
     var showCount = (p.cardCount <= 10);
-    ccEl.textContent = showCount ? p.cardCount + '张' : '';
-    ccEl.className   = 'card-count-badge' + (showCount ? ' low' : '');
+    ccEl.textContent = showCount ? (offline ? '🤖' : '') + p.cardCount + '张' : (offline ? '🤖托管' : '');
+    ccEl.className   = 'card-count-badge' + (showCount ? ' low' : offline ? ' afk' : '');
   }
 
   /* 面板边框：队伍色 + 出牌发光 */
@@ -3149,7 +3150,7 @@ function showToast(msg, color){
   el.textContent   = msg;
   el.style.background = color||'rgba(192,0,15,.82)';
   el.style.display    = 'block';
-  gdPositionAboveHand(el, toastGap());   // 动态贴在手牌区(或出牌行)上方，绝不盖住牌型和按钮
+  gdPositionAboveHand(el, toastGap()); toastDodge(el);   // 动态贴在手牌区(或出牌行)上方，绝不盖住牌型和按钮
   clearTimeout(el._t);
   el._t = setTimeout(function(){ el.style.display='none'; }, 2500);
 }

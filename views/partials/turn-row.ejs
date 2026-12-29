@@ -47,6 +47,20 @@ function replaceSeatPlays(){
 window.addEventListener('resize', function(){ clearTimeout(_replaceT); _replaceT = setTimeout(replaceSeatPlays, 160); });
 
 /* 系统提示条的离手牌距离：按钮行出现时放到按钮上方，不盖住按钮 */
+/* 提示条若正好压在桌上的牌上(对家刚出的牌离按钮很近时) → 改放到底部按钮左边的空位；那里也放不下就留在原处 */
+function toastDodge(el){
+  try {
+    var over = function(a, b){ return a.w && b.w && a.l < b.r - 1 && a.r > b.l + 1 && a.t < b.b - 1 && a.b > b.t + 1; };
+    var me = gdLocalRect(el), cards = [].slice.call(document.querySelectorAll('.seat-play .mc, .seat-play .sp-pass'));
+    if (!cards.some(function(c){ return over(me, gdLocalRect(c)); })) return;
+    var bar = gdLocalRect(document.getElementById('combo-bar')), L = 8, R = gdLocalRect(document.querySelector('#combo-bar .cb-pill')).l - 8;
+    document.querySelectorAll('#my-info-6p > *').forEach(function(x){ var q = gdLocalRect(x); if (q.w) L = Math.max(L, q.r + 8); });
+    if (!bar.w || R - L < me.w) return;
+    var pb = parseFloat(getComputedStyle(document.getElementById('combo-bar')).paddingBottom) || 0;
+    el.style.left = Math.max(L + me.w / 2, Math.min(R - me.w / 2, gdTable().W / 2)) + 'px';
+    el.style.top = (bar.t + (bar.h - pb + me.h) / 2) + 'px';
+  } catch(_){}
+}
 function toastGap(){
   var row = turnRowEl();
   return row && row.classList.contains('show') ? gdLocalRect(row).h + 16 : 10;

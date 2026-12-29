@@ -61,7 +61,14 @@ window.addEventListener('resize', function(){ requestAnimationFrame(fitCards); }
 window.addEventListener('load', fitCards);
 
 /* 桌上打出的牌摆好以后再校一遍：不遮住左右玩家的名字框，不压到出牌按钮和手牌 */
-function settlePlays(){ try { _settlePlays(); } catch(err) { console.error('[settlePlays]', err); } }
+/* 座位框里的名字：一行放不下就换小一号字排两行 */
+function gdFitNames(){
+  document.querySelectorAll('.pbox-side .pbox-name, .h-pbox:not(.h-top-slot) .h-pbox-name').forEach(function(el){
+    var units = 0; Array.from(el.textContent).forEach(function(c){ units += c.charCodeAt(0) < 256 ? .62 : 1.04; });
+    var box = el.parentElement.clientWidth; if (box) el.classList.toggle('nm-long', units * 13 * gdUi() > box - 5);
+  });
+}
+function settlePlays(){ try { gdFitNames(); _settlePlays(); } catch(err) { console.error('[settlePlays]', err); } }
 function _settlePlays(){
   var T = gdTable(), row = turnRowEl(), a = row && row.classList.contains('show') ? gdLocalRect(row) : null;
   var area = document.getElementById(GAME_MODE === '6p' ? 'my-hand-6p' : 'my-hand-area'), hand = area && myHand.length ? gdLocalRect(area) : null;

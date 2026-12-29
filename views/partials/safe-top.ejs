@@ -14,6 +14,7 @@
     var ios = window.navigator.standalone === true;              // 只有 iOS 装到桌面后才有这个值
     GD_SX = top > 0 ? Math.min(top + (ios ? 36 : 0), 120) : 0;
     root.style.setProperty('--gd-sx', GD_SX + 'px');
+    root.classList.toggle('gd-port', window.innerHeight > window.innerWidth);        // 竖握(整桌旋转)，供 hand-fit-css 决定四周留空
     return GD_SX;
   }
   /* 有的 iPhone 打开页面后才报出状态栏高度，而且不发任何通知 → 定时核对，变了就按"尺寸变化"整体重排 */
